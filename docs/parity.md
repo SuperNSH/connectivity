@@ -130,8 +130,8 @@ Values, Rust variant to TS string: `ConnectionType` — `Unknown` -> `"unknown"`
 
 | Item | Why |
 |---|---|
-| Change events on Android (`watch` answers `ERR_CONNECTIVITY_NOT_AVAILABLE`) | Needs a `ConnectivityManager.NetworkCallback` subclass, which is Java a crate can embed as a dex (as `nsh-secure-storage` does); none is written yet. The `ACCESS_NETWORK_STATE` it registers under is declared by NSH 0.7.1 |
-| SSID on Android | Needs `ACCESS_FINE_LOCATION`, which an app declares under `android.permissions` in `nsh.json` (NSH 0.7.1); the crate does not read it, so it reads `None` |
+| Change events on Android (`watch` answers `ERR_CONNECTIVITY_NOT_AVAILABLE`) | Needs a `ConnectivityManager.NetworkCallback` subclass, which is Java a crate can embed as a dex (as `nsh-secure-storage` does); none is written yet. The `ACCESS_NETWORK_STATE` it registers under is declared by NSH 0.8.0 |
+| SSID on Android | Needs `ACCESS_FINE_LOCATION`, which an app declares under `android.permissions` in `nsh.json` (NSH 0.8.0); the crate does not read it, so it reads `None` |
 | SSID on Apple, Linux, Windows | Apple's path API carries none; Linux needs NetworkManager over D-Bus; Windows not read |
 | `bssid`, `strength`, `frequency_mhz`, `link_speed_mbps`, `cellular_generation`, `carrier` | `PlatformSnapshot` as specified in goals.md does not carry them; `None`/`null` everywhere |
 | Satellite on Apple | Needs `nw_path_is_ultra_constrained` (macOS/iOS 26); not read |

@@ -1,5 +1,5 @@
 {
-  "nsh": ">=0.7.1",
+  "nsh": ">=0.8.0",
   "exports": {
     "nsh-connectivity": "tsx/index.ts",
     "nsh-connectivity/rust": "tsx/rust.ts",
