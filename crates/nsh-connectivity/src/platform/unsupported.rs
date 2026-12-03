@@ -1,5 +1,3 @@
-//! A target with no connectivity API: every call answers `NotAvailable`, never a panic.
-
 use std::future::ready;
 
 use tokio::sync::mpsc::UnboundedSender;

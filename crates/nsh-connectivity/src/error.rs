@@ -1,29 +1,18 @@
-//! The errors a connectivity call reports. Each has a stable code; a message says what happened.
-
 use std::fmt;
 
-/// What went wrong, as a stable code; see [`ConnectivityError::code`].
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ErrorKind {
-    /// The platform has no connectivity API here.
     NotAvailable,
-    /// The OS refused the query.
     PermissionDenied,
-    /// The caller cancelled: a dropped future, `stop`, or the platform.
     Cancelled,
-    /// The operation gave up at its deadline.
     Timeout,
-    /// `fetch` named an interface the platform does not have.
     UnknownInterface,
-    /// The platform's own service failed; `status` holds its code where it gives one.
     Backend,
-    /// An argument is empty or not allowed.
     InvalidArgument,
 }
 
 impl ErrorKind {
-    /// The stable code of this kind.
     pub fn code(self) -> &'static str {
         match self {
             ErrorKind::NotAvailable => "ERR_CONNECTIVITY_NOT_AVAILABLE",
@@ -36,7 +25,6 @@ impl ErrorKind {
         }
     }
 
-    /// What happened, in one sentence; the TS package uses the same wording.
     pub fn message(self) -> &'static str {
         match self {
             ErrorKind::NotAvailable => {
@@ -64,7 +52,6 @@ impl fmt::Display for ErrorKind {
     }
 }
 
-/// A failed connectivity call. `Display` writes the stable code.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{}", .kind.code())]
 pub struct ConnectivityError {
@@ -73,34 +60,28 @@ pub struct ConnectivityError {
 }
 
 impl ConnectivityError {
-    /// An error of `kind`, with no platform status.
     pub fn new(kind: ErrorKind) -> Self {
         Self { kind, status: None }
     }
 
-    /// The same error, carrying the platform's own status (an HRESULT, an errno).
     #[must_use]
     pub fn with_status(mut self, status: i64) -> Self {
         self.status = Some(status);
         self
     }
 
-    /// What went wrong.
     pub fn kind(&self) -> ErrorKind {
         self.kind
     }
 
-    /// The platform's status, when it gave one.
     pub fn status(&self) -> Option<i64> {
         self.status
     }
 
-    /// The stable code, such as `ERR_CONNECTIVITY_CANCELLED`.
     pub fn code(&self) -> &'static str {
         self.kind.code()
     }
 
-    /// What happened, in one sentence.
     pub fn message(&self) -> &'static str {
         self.kind.message()
     }

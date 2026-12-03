@@ -15,26 +15,16 @@ import {
   stateOf,
 } from "./types";
 
-/** What a `Connectivity` is built over; each part defaults to the real one. */
 export interface ConnectivityOptions {
-  /** The platform; `rustBackend()` by default. */
   backend?: ConnectivityBackend;
-  /** The reachability probe; `httpProbe()` over the global `fetch` by default. */
   probe?: Probe;
-  /** The timers debouncing and probe deadlines use; the global ones by default. */
   timers?: Timers;
-  /** Over the defaults. */
   configuration?: Partial<Configuration>;
 }
 
 type StateListener = (state: NetworkState) => void;
 type TypesListener = (types: ConnectionType[]) => void;
 
-/**
- * The connectivity of this device: connectivity_plus's `checkConnectivity` and
- * `onConnectivityChanged`, and NetInfo's `fetch`, `refresh` and `addEventListener`. Every call
- * resolves once: a value, a coded `ConnectivityError`, or `ERR_CONNECTIVITY_CANCELLED`.
- */
 export class Connectivity {
   private readonly backend: ConnectivityBackend;
   private readonly probe: Probe;
@@ -48,11 +38,9 @@ export class Connectivity {
   private readonly stateListeners = new Set<StateListener>();
   private readonly typesListeners = new Set<TypesListener>();
   private lastTypes: ConnectionType[] | null = null;
-  /** Bumped by `stop` and by the last listener leaving: a running watch from before is stale. */
   private generation = 0;
   private watching = false;
   private hubOpen = false;
-  /** Listeners waiting for the hub's first state. */
   private opening: (() => void)[] | null = null;
   private debounce: unknown = null;
 
@@ -63,15 +51,10 @@ export class Connectivity {
     this.config = { ...DEFAULT_CONFIGURATION, ...options.configuration };
   }
 
-  /** The live types, strongest first: never empty, `["none"]` alone when nothing is live. */
   checkConnectivity(): Promise<ConnectionType[]> {
     return this.guarded(async () => listed((await this.snapshot()).types));
   }
 
-  /**
-   * Calls `listener` with distinct, never-empty type lists, starting with the current one.
-   * Returns the function that stops it.
-   */
   onConnectivityChanged(listener: TypesListener): () => void {
     this.typesListeners.add(listener);
     this.openHub(() => {
@@ -80,11 +63,6 @@ export class Connectivity {
     return () => this.leave(() => this.typesListeners.delete(listener));
   }
 
-  /**
-   * The state now, from a fresh snapshot and the last probe answer for the same path. With
-   * `interfaceName`, that interface's state; a name the platform does not report rejects
-   * `ERR_CONNECTIVITY_UNKNOWN_INTERFACE`, an empty one `ERR_CONNECTIVITY_INVALID_ARGUMENT`.
-   */
   fetch(interfaceName?: string): Promise<NetworkState> {
     if (interfaceName === "") return Promise.reject(new ConnectivityError("ERR_CONNECTIVITY_INVALID_ARGUMENT"));
     return this.guarded(async () => {
@@ -99,7 +77,6 @@ export class Connectivity {
     });
   }
 
-  /** A fresh snapshot and a fresh probe. Concurrent callers share one cycle. */
   refresh(): Promise<NetworkState> {
     if (this.inflight === null) {
       const cycle = this.cycle();
@@ -113,27 +90,20 @@ export class Connectivity {
     return this.guarded(() => shared);
   }
 
-  /** The last state this handle knew, without a probe; a fresh snapshot when it knows none. */
   state(): Promise<NetworkState> {
     const current = this.current;
     if (current !== null) return Promise.resolve(current);
     return this.fetch();
   }
 
-  /** Merges `config` over the current configuration; the next read uses it. */
   configure(config: Partial<Configuration>): void {
     this.config = { ...this.config, ...config };
   }
 
-  /** The configuration now. */
   configuration(): Configuration {
     return { ...this.config };
   }
 
-  /**
-   * Calls `listener` with the debounced state, starting with the current one. Returns the
-   * function that stops it; the platform watch ends with the last listener.
-   */
   addEventListener(listener: StateListener): () => void {
     this.stateListeners.add(listener);
     this.openHub(() => {
@@ -142,7 +112,6 @@ export class Connectivity {
     return () => this.leave(() => this.stateListeners.delete(listener));
   }
 
-  /** Cancels in-flight work, the platform watch and every listener. Idempotent. */
   stop(): void {
     const cancelled = new ConnectivityError("ERR_CONNECTIVITY_CANCELLED");
     for (const cancel of [...this.cancels]) cancel(cancelled);
@@ -161,7 +130,6 @@ export class Connectivity {
     }
   }
 
-  /** Runs `work` unless `stop` lands first, which rejects `ERR_CONNECTIVITY_CANCELLED`. */
   private guarded<T>(work: () => Promise<T>): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       let settled = false;
@@ -195,7 +163,6 @@ export class Connectivity {
     return this.absorb(snapshot, outcome);
   }
 
-  /** The probe, bounded by the configured timeout whatever the probe does. */
   private runProbe(): Promise<ProbeOutcome> {
     const { reachabilityUrl, reachabilityTimeoutMs } = this.config;
     return new Promise<ProbeOutcome>((resolve) => {
@@ -211,7 +178,6 @@ export class Connectivity {
     });
   }
 
-  /** Records the state a snapshot gives and tells the listeners when it changed. */
   private absorb(snapshot: PlatformSnapshot, outcome: ProbeOutcome | null): NetworkState {
     const samePath = this.types !== null && sameValue(this.types, snapshot.types);
     let reach: [Reachability, boolean];
@@ -224,7 +190,6 @@ export class Connectivity {
     this.reach = reach;
     this.types = [...snapshot.types];
     this.current = state;
-    // While the hub opens, its listeners get the first state from `openHub`, not here.
     if (this.hubOpen && this.opening === null) {
       if (changed) for (const listener of [...this.stateListeners]) listener(state);
       const types = listed(snapshot.types);
@@ -236,7 +201,6 @@ export class Connectivity {
     return state;
   }
 
-  /** Starts the watch on the first listener; `deliver` hands the new listener the current value. */
   private openHub(deliver: () => void): void {
     if (this.opening !== null) {
       this.opening.push(deliver);
@@ -259,7 +223,6 @@ export class Connectivity {
       }
       this.startWatch(generation);
     };
-    // No state to deliver (an unsupported platform): the listeners simply hear nothing.
     this.state().then(
       () => opened(true),
       () => opened(false),
@@ -272,12 +235,10 @@ export class Connectivity {
         if (generation === this.generation) this.watching = true;
         else this.backend.stopWatching();
       },
-      // A watch error: no events, snapshots still work.
       () => {},
     );
   }
 
-  /** Each event restarts the debounce window; when it closes, one re-read. */
   private onEvent(generation: number): void {
     if (generation !== this.generation) return;
     if (this.debounce !== null) this.timers.clearTimeout(this.debounce);
@@ -295,7 +256,6 @@ export class Connectivity {
       if (generation !== this.generation) return;
       this.absorb(snapshot, outcome);
     } catch {
-      // A failed snapshot publishes nothing; the next event tries again.
     }
   }
 

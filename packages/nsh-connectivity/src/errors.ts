@@ -1,4 +1,3 @@
-/** The codes a connectivity rejection carries. Apps match on `code`. */
 export type ConnectivityErrorCode =
   | "ERR_CONNECTIVITY_NOT_AVAILABLE"
   | "ERR_CONNECTIVITY_PERMISSION_DENIED"
@@ -8,7 +7,6 @@ export type ConnectivityErrorCode =
   | "ERR_CONNECTIVITY_BACKEND"
   | "ERR_CONNECTIVITY_INVALID_ARGUMENT";
 
-/** Same wording as the Rust crate's `ErrorKind::message`. */
 export const MESSAGES: Record<ConnectivityErrorCode, string> = {
   ERR_CONNECTIVITY_NOT_AVAILABLE:
     "The platform has no connectivity API here (an unsupported target, or the web lacks the API).",
@@ -25,7 +23,6 @@ export const MESSAGES: Record<ConnectivityErrorCode, string> = {
 
 const KNOWN = new Set<string>(Object.keys(MESSAGES));
 
-/** A rejection of the connectivity API. `code` is the stable name. */
 export class ConnectivityError extends Error {
   readonly code: ConnectivityErrorCode;
 
@@ -36,16 +33,10 @@ export class ConnectivityError extends Error {
   }
 }
 
-/** Whether `code` is one of the codes above. */
 export function isConnectivityErrorCode(code: unknown): code is ConnectivityErrorCode {
   return typeof code === "string" && KNOWN.has(code);
 }
 
-/**
- * Turns whatever the native side or a host threw into a coded `ConnectivityError`. A host's
- * rejection may carry `ERR_NSH_HOST_ERROR` with the code leading its message. Anything unknown
- * is a backend failure.
- */
 export function asConnectivityError(error: unknown): ConnectivityError {
   if (error instanceof ConnectivityError) return error;
   const raw = (error ?? {}) as { code?: unknown; message?: unknown };

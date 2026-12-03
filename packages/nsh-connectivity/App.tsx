@@ -1,7 +1,6 @@
 import { mount, signal, Text, View } from "nsh";
 import { Connectivity, ConnectivityError } from "./src";
 
-/** The device's connectivity, through the Rust crate. Only snapshots: this screen never probes. */
 const connectivity = new Connectivity();
 
 const message = signal("checking");

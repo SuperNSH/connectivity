@@ -1,11 +1,3 @@
-//! Android: `ConnectivityManager` over JNI (jni 0.21), with the VM and the application from
-//! `ndk-context`, installed once through libnativehelper when the host left it empty.
-//!
-//! The queries need `ACCESS_NETWORK_STATE`, which NSH 0.8.0's generated manifest declares (0.6.0
-//! did not); without it Android throws `SecurityException`, reported as `PermissionDenied`.
-//! Change events need a `NetworkCallback` subclass, which is Java code (a crate can embed a dex
-//! and load it, as nsh-secure-storage does), so `watch` answers `NotAvailable` until one ships.
-
 use std::{
     ffi::{c_char, c_int, c_void},
     mem::transmute,
@@ -29,7 +21,6 @@ use crate::{
 
 pub(crate) struct NativeBackend;
 
-// android.net.NetworkCapabilities.TRANSPORT_* and NET_CAPABILITY_NOT_METERED.
 const TRANSPORT_CELLULAR: jint = 0;
 const TRANSPORT_WIFI: jint = 1;
 const TRANSPORT_BLUETOOTH: jint = 2;
@@ -42,7 +33,6 @@ const TRANSPORT_THREAD: jint = 9;
 const TRANSPORT_SATELLITE: jint = 10;
 const NET_CAPABILITY_NOT_METERED: jint = 11;
 
-/// Strongest first; VPN last so it follows the transport it runs over.
 const TRANSPORTS: [(jint, ConnectionType); 10] = [
     (TRANSPORT_ETHERNET, ConnectionType::Ethernet),
     (TRANSPORT_WIFI, ConnectionType::Wifi),
@@ -56,19 +46,15 @@ const TRANSPORTS: [(jint, ConnectionType); 10] = [
     (TRANSPORT_VPN, ConnectionType::Vpn),
 ];
 
-/// `JNI_GetCreatedJavaVMs`, found by name in libnativehelper.
 type GetCreatedVms = unsafe extern "C" fn(*mut *mut sys::JavaVM, jsize, *mut jsize) -> jint;
 
-// libdl, linked by default on Android.
 unsafe extern "C" {
     fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
 }
 
-/// `RTLD_NOW` from bionic's dlfcn.h.
 const RTLD_NOW: c_int = 2;
 
-/// Set once `ndk-context` holds the VM and the application.
 static CONTEXT: Mutex<bool> = Mutex::new(false);
 
 impl From<jni::errors::Error> for ConnectivityError {
@@ -77,7 +63,6 @@ impl From<jni::errors::Error> for ConnectivityError {
     }
 }
 
-/// The types a network's transports give, strongest first, VPN last.
 fn types_from(has_transport: impl Fn(jint) -> bool) -> Vec<ConnectionType> {
     let mut types = Vec::new();
     for (transport, connection) in TRANSPORTS {
@@ -88,7 +73,6 @@ fn types_from(has_transport: impl Fn(jint) -> bool) -> Vec<ConnectionType> {
     types
 }
 
-/// The VM of this process, through the runtime's own library.
 fn find_vm() -> Result<*mut sys::JavaVM, ConnectivityError> {
     // SAFETY: valid C strings; the symbol is called with the JNI specification's signature.
     unsafe {
@@ -110,13 +94,11 @@ fn find_vm() -> Result<*mut sys::JavaVM, ConnectivityError> {
     }
 }
 
-/// Gives `ndk-context` the VM and the application once; a context the host set is adopted.
 fn ensure_context() -> Result<(), ConnectivityError> {
     let mut ready = CONTEXT.lock().unwrap_or_else(PoisonError::into_inner);
     if *ready {
         return Ok(());
     }
-    // ndk-context has no try-get and panics while empty; a silent hook keeps that quiet.
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
     let probe = catch_unwind(AssertUnwindSafe(ndk_context::android_context));
@@ -142,7 +124,6 @@ fn ensure_context() -> Result<(), ConnectivityError> {
     }
     let global = env.new_global_ref(application)?;
     let raw = global.as_obj().as_raw();
-    // ndk-context keeps the reference for the life of the process.
     std::mem::forget(global);
     // SAFETY: the VM and the application are this process's, and nothing is installed.
     unsafe { ndk_context::initialize_android_context(vm.cast(), raw.cast()) };
@@ -150,8 +131,6 @@ fn ensure_context() -> Result<(), ConnectivityError> {
     Ok(())
 }
 
-/// A failed call: a pending `SecurityException` is the missing permission; anything else
-/// is the platform failing. The exception is cleared either way.
 fn failure(env: &mut JNIEnv<'_>, error: jni::errors::Error) -> ConnectivityError {
     if !matches!(error, jni::errors::Error::JavaException) {
         return error.into();
@@ -174,7 +153,6 @@ fn failure(env: &mut JNIEnv<'_>, error: jni::errors::Error) -> ConnectivityError
     }
 }
 
-/// Reads the active network's capabilities on this thread.
 fn query() -> Result<PlatformSnapshot, ConnectivityError> {
     ensure_context()?;
     let context = ndk_context::android_context();
@@ -183,7 +161,6 @@ fn query() -> Result<PlatformSnapshot, ConnectivityError> {
     let mut env = vm.attach_current_thread()?;
     // SAFETY: ndk-context holds a global reference to the application.
     let application = unsafe { JObject::from_raw(context.context().cast()) };
-    // A JObject does not delete its reference on drop, so ndk-context's global stays intact.
     read(&mut env, &application).map_err(|error| failure(&mut env, error))
 }
 
@@ -248,7 +225,6 @@ fn read(
         r#type: types.first().copied().unwrap_or(ConnectionType::Unknown),
         ip_address: None,
         subnet: None,
-        // The SSID needs a location permission NSH cannot declare; see docs/decisions.md.
         ssid: None,
     });
     Ok(PlatformSnapshot {
@@ -258,7 +234,6 @@ fn read(
     })
 }
 
-/// `LinkProperties.getInterfaceName()` of the network, such as `wlan0`.
 fn interface_name(
     env: &mut JNIEnv<'_>,
     manager: &JObject<'_>,

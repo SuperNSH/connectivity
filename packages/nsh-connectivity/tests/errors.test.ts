@@ -1,7 +1,6 @@
 import { expect, test } from "nsh/test";
 import { asConnectivityError, ConnectivityError, type ConnectivityErrorCode } from "../src";
 
-/** The same wording as the Rust crate's `ErrorKind::message`. */
 const MESSAGES: Record<ConnectivityErrorCode, string> = {
   ERR_CONNECTIVITY_NOT_AVAILABLE:
     "The platform has no connectivity API here (an unsupported target, or the web lacks the API).",

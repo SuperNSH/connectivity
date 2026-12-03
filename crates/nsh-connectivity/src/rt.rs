@@ -1,13 +1,9 @@
-//! Timers, tasks and blocking work for the core, on tokio (native) or the browser (wasm).
-
 use std::{future::Future, time::Duration};
 
 use crate::error::ConnectivityError;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::error::ErrorKind;
 
-/// Waits `delay`. On tokio's clock when a runtime is current (so paused-clock tests drive
-/// it); without one, a thread times it so the caller still resolves.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) async fn sleep(delay: Duration) {
     if tokio::runtime::Handle::try_current().is_ok() {
@@ -22,7 +18,6 @@ pub(crate) async fn sleep(delay: Duration) {
     let _ = wait.await;
 }
 
-/// Waits `delay` on the browser's `setTimeout`, in a window or a worker.
 #[cfg(target_arch = "wasm32")]
 pub(crate) async fn sleep(delay: Duration) {
     use wasm_bindgen::{JsCast, JsValue};
@@ -41,7 +36,6 @@ pub(crate) async fn sleep(delay: Duration) {
                     let _ = resolve.call0(&JsValue::NULL);
                 }
             }
-            // No timer at all: resolve now rather than hang.
             None => {
                 let _ = resolve.call0(&JsValue::NULL);
             }
@@ -50,8 +44,6 @@ pub(crate) async fn sleep(delay: Duration) {
     let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
 }
 
-/// Starts the core's event loop: on the current tokio runtime, which NSH enters while it
-/// polls its tasks. Without one there is nowhere to run it.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn spawn(
     task: impl Future<Output = ()> + Send + 'static,
@@ -62,15 +54,12 @@ pub(crate) fn spawn(
     Ok(())
 }
 
-/// Starts the core's event loop on the page's event loop.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn spawn(task: impl Future<Output = ()> + 'static) -> Result<(), ConnectivityError> {
     wasm_bindgen_futures::spawn_local(task);
     Ok(())
 }
 
-/// Runs blocking `work` off the async thread: tokio's blocking pool when a runtime is current
-/// (it holds a paused clock still while it runs), else a thread.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) async fn blocking<R: Send + 'static>(
     work: impl FnOnce() -> R + Send + 'static,

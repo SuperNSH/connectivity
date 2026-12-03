@@ -1,11 +1,3 @@
-//! Network status, change events and Internet reachability for Native Shell apps.
-//!
-//! [`Connectivity`] follows Flutter's `connectivity_plus` ([`Connectivity::check_connectivity`],
-//! [`Connectivity::on_connectivity_changed`]) and React Native's NetInfo ([`Connectivity::fetch`],
-//! [`Connectivity::refresh`], [`Connectivity::subscribe`]). Reachability is probed with an HTTP
-//! GET whose 204 means the Internet answered, never inferred from an interface being up.
-//! Every call resolves exactly once: a value, a coded [`ConnectivityError`], or a cancel.
-
 mod backend;
 mod error;
 mod fake;
@@ -35,14 +27,11 @@ pub use types::{
 
 use types::{listed, state_of};
 
-/// The crate's UI set: what TSX imports from `nsh-connectivity/native`.
 #[native_module("nsh-connectivity/native")]
 fn native(registry: &mut Registry) {
     registry.class::<NativeConnectivity>();
 }
 
-/// The connectivity of this device. Cheap to clone; clones share the state, the
-/// subscriptions and the in-flight probe.
 #[derive(Clone)]
 pub struct Connectivity {
     inner: Arc<Inner>,
@@ -53,7 +42,6 @@ struct Inner {
     probe: Arc<dyn Probe>,
     config: Mutex<Configuration>,
     shared: Mutex<Shared>,
-    /// Bumped by `stop`: every operation started before it resolves `Cancelled`.
     stop: watch::Sender<u64>,
 }
 
@@ -62,21 +50,18 @@ type Answer = Option<Result<NetworkState, ConnectivityError>>;
 #[derive(Default)]
 struct Shared {
     current: Option<NetworkState>,
-    /// The types `current` came from, and the reachability known for them.
     types: Option<Vec<ConnectionType>>,
     reach: (Reachability, bool),
     hub: Option<Arc<Hub>>,
     inflight: Option<watch::Receiver<Answer>>,
 }
 
-/// What subscribers read, and whether the platform's change stream runs for them.
 struct Hub {
     states: watch::Sender<NetworkState>,
     types: watch::Sender<Vec<ConnectionType>>,
     watching: AtomicBool,
 }
 
-/// connectivity_plus's change stream: distinct, never-empty type lists.
 #[derive(Debug)]
 pub struct ConnectivityStream {
     rx: watch::Receiver<Vec<ConnectionType>>,
@@ -84,8 +69,6 @@ pub struct ConnectivityStream {
 }
 
 impl ConnectivityStream {
-    /// The next list that differs from the last one yielded, starting with the current one.
-    /// `None` once the stream ended (`stop`).
     pub async fn next(&mut self) -> Option<Vec<ConnectionType>> {
         loop {
             let types = self.rx.borrow_and_update().clone();
@@ -107,17 +90,14 @@ impl Default for Connectivity {
 }
 
 impl Connectivity {
-    /// The platform's backend and the HTTP probe.
     pub fn new() -> Self {
         Self::build(platform::default_backend(), Arc::new(HttpProbe))
     }
 
-    /// Over `backend`, for tests and fakes, with the HTTP probe.
     pub fn with_backend(backend: impl Backend + 'static) -> Self {
         Self::build(Arc::new(backend), Arc::new(HttpProbe))
     }
 
-    /// The same backend with `probe` answering reachability. Call it before using the handle.
     #[must_use]
     pub fn with_probe(self, probe: impl Probe + 'static) -> Self {
         let config = self.config();
@@ -138,15 +118,11 @@ impl Connectivity {
         }
     }
 
-    /// The live types, strongest first: never empty, and exactly `[None]` when nothing is live.
     pub async fn check_connectivity(&self) -> Result<Vec<ConnectionType>, ConnectivityError> {
         let snapshot = self.guarded(self.inner.backend.snapshot()).await?;
         Ok(listed(&snapshot.types))
     }
 
-    /// The state now, from a fresh snapshot and the last probe answer for the same path. With
-    /// `Some(name)`, the state of that interface: a name the platform does not report is
-    /// `UnknownInterface`, an empty one `InvalidArgument`.
     pub async fn fetch(&self, interface: Option<&str>) -> Result<NetworkState, ConnectivityError> {
         if interface == Some("") {
             return Err(ErrorKind::InvalidArgument.into());
@@ -165,7 +141,6 @@ impl Connectivity {
         }
     }
 
-    /// A fresh snapshot and a fresh probe. Concurrent callers share one cycle.
     pub async fn refresh(&self) -> Result<NetworkState, ConnectivityError> {
         let (mut answer, leader) = {
             let mut shared = self.shared();
@@ -190,7 +165,6 @@ impl Connectivity {
                 let wait = async move {
                     match answer.wait_for(Option::is_some).await {
                         Ok(value) => value.clone().unwrap_or(Err(ErrorKind::Cancelled.into())),
-                        // The leading caller was dropped mid-cycle.
                         Err(_) => Err(ErrorKind::Cancelled.into()),
                     }
                 };
@@ -199,7 +173,6 @@ impl Connectivity {
         }
     }
 
-    /// The last state this handle knew, without a probe; a fresh snapshot when it knows none.
     pub async fn state(&self) -> Result<NetworkState, ConnectivityError> {
         if let Some(current) = self.shared().current.clone() {
             return Ok(current);
@@ -207,7 +180,6 @@ impl Connectivity {
         self.fetch(None).await
     }
 
-    /// The configuration the next read uses. Work already in flight keeps its own.
     pub fn configure(&self, config: Configuration) {
         *self
             .inner
@@ -216,7 +188,6 @@ impl Connectivity {
             .unwrap_or_else(PoisonError::into_inner) = config;
     }
 
-    /// The configuration now.
     pub fn config(&self) -> Configuration {
         self.inner
             .config
@@ -225,21 +196,15 @@ impl Connectivity {
             .clone()
     }
 
-    /// The debounced state, starting with the current one. Starting the platform's change
-    /// stream needs a tokio runtime (NSH enters one in its tasks) or the web's event loop;
-    /// without one this is `NotAvailable`. A failed `watch` still subscribes, with no events.
     pub async fn subscribe(&self) -> Result<watch::Receiver<NetworkState>, ConnectivityError> {
         self.hub(|hub| hub.states.subscribe()).await
     }
 
-    /// connectivity_plus's stream: distinct, never-empty lists, starting with the current one.
     pub async fn on_connectivity_changed(&self) -> Result<ConnectivityStream, ConnectivityError> {
         let rx = self.hub(|hub| hub.types.subscribe()).await?;
         Ok(ConnectivityStream { rx, last: None })
     }
 
-    /// Cancels in-flight work, the platform watch and the event loop; subscriptions end.
-    /// Idempotent. Later calls start afresh.
     pub fn stop(&self) {
         self.inner
             .stop
@@ -254,7 +219,6 @@ impl Connectivity {
         self.inner.shared()
     }
 
-    /// Runs `work` unless `stop` lands first, which resolves `Cancelled`.
     async fn guarded<T>(
         &self,
         work: impl Future<Output = Result<T, ConnectivityError>>,
@@ -267,7 +231,6 @@ impl Connectivity {
         }
     }
 
-    /// One snapshot and, when something is live, one probe.
     async fn cycle(&self) -> Result<NetworkState, ConnectivityError> {
         let snapshot = self.inner.backend.snapshot().await?;
         if snapshot.types.is_empty() {
@@ -277,7 +240,6 @@ impl Connectivity {
         Ok(self.absorb(&snapshot, Some(outcome)))
     }
 
-    /// The probe, bounded by the configured timeout whatever the probe does.
     async fn run_probe(&self) -> ProbeOutcome {
         let config = self.config();
         let probe = self
@@ -290,7 +252,6 @@ impl Connectivity {
         }
     }
 
-    /// Records the state a snapshot gives and publishes it when it changed.
     fn absorb(&self, snapshot: &PlatformSnapshot, outcome: Option<ProbeOutcome>) -> NetworkState {
         let mut shared = self.shared();
         let same_path = shared.types.as_deref() == Some(snapshot.types.as_slice());
@@ -311,8 +272,6 @@ impl Connectivity {
         state
     }
 
-    /// The hub, made with the current state and the platform's change stream on first use.
-    /// `take` runs under the lock, so its receiver exists before the loop can look.
     async fn hub<R>(&self, take: impl FnOnce(&Hub) -> R) -> Result<R, ConnectivityError> {
         if let Some(hub) = &self.shared().hub {
             return Ok(take(hub));
@@ -349,7 +308,6 @@ impl Connectivity {
         Ok(taken)
     }
 
-    /// The loop's hub lost its last subscriber: it retires, unless one arrived meanwhile.
     fn retire(&self, hub: &Arc<Hub>) -> bool {
         let mut shared = self.shared();
         if hub.states.receiver_count() > 0 || hub.types.receiver_count() > 0 {
@@ -362,8 +320,6 @@ impl Connectivity {
         true
     }
 
-    /// One debounced change: a fresh snapshot, a probe when asked and something is live, and
-    /// one published state.
     async fn on_change(&self) -> Result<(), ConnectivityError> {
         let snapshot = self.inner.backend.snapshot().await?;
         let outcome = if self.config().probe_on_events && !snapshot.types.is_empty() {
@@ -406,7 +362,6 @@ impl Hub {
     }
 }
 
-/// Clears the in-flight refresh when its leader finishes or is dropped.
 struct ClearInflight<'a>(&'a Inner);
 
 impl Drop for ClearInflight<'_> {
@@ -415,9 +370,6 @@ impl Drop for ClearInflight<'_> {
     }
 }
 
-/// Debounces platform events: each event restarts the window, and when it closes one snapshot
-/// (and probe) makes one published state. Ends on `stop`, when the platform closes the stream,
-/// or when the last subscriber goes.
 async fn event_loop(
     connectivity: Connectivity,
     hub: Arc<Hub>,
@@ -457,7 +409,6 @@ async fn event_loop(
         tokio::select! {
             biased;
             _ = stop.changed() => return,
-            // A failed snapshot publishes nothing; the next event tries again.
             _ = connectivity.on_change() => {}
         }
         if !open {

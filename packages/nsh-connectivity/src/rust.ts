@@ -3,10 +3,6 @@ import type { ConnectivityBackend } from "./backend";
 import { asConnectivityError } from "./errors";
 import type { ConnectionType, PlatformEvent, PlatformSnapshot } from "./types";
 
-/**
- * The Rust crate's platform backend (`nsh-connectivity/native`). The app or package must list
- * the crate under `"rust"` in `nsh.json`; importing this module without it fails the bundle.
- */
 export function rustBackend(): ConnectivityBackend {
   return new RustBackend();
 }
@@ -48,12 +44,10 @@ class RustBackend implements ConnectivityBackend {
     } catch (error) {
       throw asConnectivityError(error);
     }
-    // Pulls events until the watch stops; `nextEvent` resolves false then.
     void (async () => {
       try {
         while (await native.nextEvent()) sink({});
       } catch {
-        // The native object went away: the stream simply ends.
       }
     })();
   }

@@ -1,10 +1,3 @@
-//! Apple (macOS, iOS): NWPathMonitor through Network.framework's C API, declared by hand
-//! because no objc2 crate binds it (docs/decisions.md). A snapshot runs a one-shot monitor
-//! and takes its first path; the watch keeps one monitor and nudges on every update.
-//!
-//! A path names neither the SSID nor addresses, so those stay `None`. Satellite
-//! (`nw_path_is_ultra_constrained`) needs macOS/iOS 26 and is not read.
-
 use std::{
     cell::RefCell,
     ffi::{CStr, c_char, c_void},
@@ -22,23 +15,17 @@ use crate::{
     types::{ConnectionType, InterfaceInfo, PlatformSnapshot},
 };
 
-/// `nw_path_monitor_t`, `nw_path_t` and `nw_interface_t`: opaque os_objects.
 type NwObject = *mut c_void;
 
-// <Network/path.h>: nw_path_status_t.
 const NW_PATH_STATUS_SATISFIED: u32 = 1;
-// <Network/interface.h>: nw_interface_type_t.
 const NW_INTERFACE_TYPE_OTHER: u32 = 0;
 const NW_INTERFACE_TYPE_WIFI: u32 = 1;
 const NW_INTERFACE_TYPE_CELLULAR: u32 = 2;
 const NW_INTERFACE_TYPE_WIRED: u32 = 3;
 const NW_INTERFACE_TYPE_LOOPBACK: u32 = 4;
 
-/// The first path arrives in milliseconds; this only bounds a monitor that never answers.
 const SNAPSHOT_DEADLINE: Duration = Duration::from_secs(5);
 
-// Signatures from the SDK's Network.framework headers (path_monitor.h, path.h, interface.h,
-// nw_object.h); all available from macOS 10.14 and iOS 12.
 #[link(name = "Network", kind = "framework")]
 unsafe extern "C" {
     fn nw_path_monitor_create() -> NwObject;
@@ -48,7 +35,6 @@ unsafe extern "C" {
     fn nw_path_monitor_cancel(monitor: NwObject);
     fn nw_path_get_status(path: NwObject) -> u32;
     fn nw_path_is_expensive(path: NwObject) -> bool;
-    // The block returns C `bool`; block2 has no encoding for Rust `bool`, so it is a `u8`.
     fn nw_path_enumerate_interfaces<'a>(path: NwObject, block: &Block<dyn Fn(NwObject) -> u8 + 'a>);
     fn nw_interface_get_type(interface: NwObject) -> u32;
     fn nw_interface_get_name(interface: NwObject) -> *const c_char;
@@ -57,14 +43,12 @@ unsafe extern "C" {
 
 pub(crate) struct NativeBackend;
 
-/// A running monitor. Network.framework objects are thread-safe os_objects.
 struct Monitor(NwObject);
 
 // SAFETY: os_objects are reference counted and safe to use and release from any thread.
 unsafe impl Send for Monitor {}
 
 impl Monitor {
-    /// A monitor delivering every path to `on_path` on `queue`, started.
     fn start(
         queue: &DispatchQueue,
         on_path: impl Fn(PlatformSnapshot) + 'static,
@@ -95,7 +79,6 @@ impl Drop for Monitor {
     }
 }
 
-/// The watch's monitor and the sink it nudges. One per process.
 struct Watch {
     _monitor: Monitor,
     sink: Arc<Mutex<Option<UnboundedSender<PlatformEvent>>>>,
@@ -103,10 +86,8 @@ struct Watch {
 
 static WATCH: Mutex<Option<Watch>> = Mutex::new(None);
 
-/// One interface on a path: its name and `nw_interface_type_t`.
 type PathInterface = (String, u32);
 
-/// Reads a path inside the update handler, where it is valid.
 fn read_path(path: NwObject) -> PlatformSnapshot {
     // SAFETY: Network hands the handler a live path for the duration of the call.
     let satisfied = unsafe { nw_path_get_status(path) } == NW_PATH_STATUS_SATISFIED;
@@ -116,7 +97,6 @@ fn read_path(path: NwObject) -> PlatformSnapshot {
     let interfaces = RefCell::new(Vec::<PathInterface>::new());
     let block = StackBlock::new(|interface: NwObject| {
         // SAFETY: the interface is live during the enumeration; the name is a C string
-        // owned by it, copied out here.
         let (name, kind) = unsafe {
             let name = nw_interface_get_name(interface);
             let name = if name.is_null() {
@@ -137,14 +117,12 @@ fn read_path(path: NwObject) -> PlatformSnapshot {
     snapshot_from(&interfaces.into_inner(), expensive)
 }
 
-/// What a satisfied path's interfaces mean, in the path's own preference order.
 fn connection_type(name: &str, kind: u32) -> Option<ConnectionType> {
     match kind {
         NW_INTERFACE_TYPE_WIFI => Some(ConnectionType::Wifi),
         NW_INTERFACE_TYPE_CELLULAR => Some(ConnectionType::Cellular),
         NW_INTERFACE_TYPE_WIRED => Some(ConnectionType::Ethernet),
         NW_INTERFACE_TYPE_LOOPBACK => None,
-        // Network reports a VPN's tunnel as `other`; its name is the only tell.
         NW_INTERFACE_TYPE_OTHER
             if ["utun", "ipsec", "ppp", "tun", "tap"]
                 .iter()
@@ -156,7 +134,6 @@ fn connection_type(name: &str, kind: u32) -> Option<ConnectionType> {
     }
 }
 
-/// The path's types in its order, with a VPN appended after the path it runs over.
 fn snapshot_from(interfaces: &[PathInterface], is_expensive: bool) -> PlatformSnapshot {
     let mut types: Vec<ConnectionType> = Vec::new();
     let mut vpn = false;
@@ -196,7 +173,6 @@ fn lock_watch() -> std::sync::MutexGuard<'static, Option<Watch>> {
 
 type Reply = Arc<Mutex<Option<oneshot::Sender<Result<PlatformSnapshot, ConnectivityError>>>>>;
 
-/// Answers the waiting snapshot once; later answers find the slot empty.
 fn reply(slot: &Reply, answer: Result<PlatformSnapshot, ConnectivityError>) {
     let sender = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
     if let Some(sender) = sender {
@@ -212,7 +188,6 @@ impl Backend for NativeBackend {
             let queue = DispatchQueue::new("dev.supernsh.connectivity.snapshot", None);
             let on_path = slot.clone();
             let monitor = Monitor::start(&queue, move |snapshot| reply(&on_path, Ok(snapshot)))?;
-            // The deadline runs on the same serial queue, so exactly one of the two answers.
             let on_deadline = slot.clone();
             let deadline =
                 DispatchTime::try_from(SNAPSHOT_DEADLINE).unwrap_or(DispatchTime::FOREVER);
@@ -230,7 +205,6 @@ impl Backend for NativeBackend {
 
     fn watch(&self, sink: UnboundedSender<PlatformEvent>) -> Result<(), ConnectivityError> {
         let mut guard = lock_watch();
-        // A second watch replaces the first: one monitor per process.
         if let Some(previous) = guard.take() {
             previous
                 .sink
@@ -259,7 +233,6 @@ impl Backend for NativeBackend {
     fn stop_watching(&self) {
         let watch = lock_watch().take();
         if let Some(watch) = watch {
-            // Dropping the sink first means a handler already queued sends nothing.
             watch
                 .sink
                 .lock()
@@ -343,7 +316,6 @@ mod tests {
         assert!(snapshot.is_expensive);
     }
 
-    // Runs the real NWPathMonitor: local only, it sends nothing over the network.
     #[tokio::test]
     async fn snapshot_resolves_once_within_its_deadline() {
         let result = tokio::time::timeout(Duration::from_secs(10), NativeBackend.snapshot())
@@ -356,7 +328,6 @@ mod tests {
     async fn watch_nudges_and_stop_watching_closes_the_stream() {
         let (sink, mut events) = tokio::sync::mpsc::unbounded_channel();
         NativeBackend.watch(sink).expect("the monitor starts");
-        // The monitor delivers the current path once it starts.
         let first = tokio::time::timeout(Duration::from_secs(5), events.recv()).await;
         assert!(matches!(first, Ok(Some(_))), "no initial update");
         NativeBackend.stop_watching();

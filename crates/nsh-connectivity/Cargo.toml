@@ -20,31 +20,24 @@ nsh-core = "0.8.0"
 thiserror = "2"
 tokio = { version = "1", default-features = false, features = ["sync", "time", "rt", "macros"] }
 
-# The 204 reachability probe on native targets; the web uses the browser's fetch.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
-# Apple: NWPathMonitor through Network.framework's C API (nw_path_monitor_*), bound by hand:
-# objc2-network is a reserved 0.0.0 placeholder. The monitor needs a dispatch queue and a block.
 [target.'cfg(target_vendor = "apple")'.dependencies]
 block2 = "0.6.2"
 dispatch2 = "0.3.1"
 
-# Android: ConnectivityManager over JNI. ndk-context carries the VM and the application context.
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
 ndk-context = "0.1"
 
-# Windows: Windows.Networking.Connectivity.
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", features = ["std", "Foundation", "Networking_Connectivity"] }
 
-# Linux: netdev for inspection, if-watch for events.
 [target.'cfg(target_os = "linux")'.dependencies]
 netdev = "0.47"
 if-watch = { version = "3.2", default-features = false, features = ["tokio"] }
 
-# Web: navigator.onLine, online/offline events, and the probe through fetch.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-sys = { version = "0.3", features = ["Window", "Navigator", "Worker", "WorkerNavigator", "Request", "RequestInit", "AbortSignal", "Response", "Headers"] }
 wasm-bindgen = "0.2"
@@ -54,6 +47,5 @@ js-sys = "0.3"
 [dev-dependencies]
 tokio = { version = "1", default-features = false, features = ["sync", "time", "rt", "macros", "test-util"] }
 
-# tokio refuses to compile rt-multi-thread for wasm32, so the multi-thread runtime is native-only.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread"] }

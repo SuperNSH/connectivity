@@ -1,7 +1,3 @@
-//! Windows: `Windows.Networking.Connectivity.NetworkInformation`. The connection profiles
-//! answer the snapshot and `NetworkStatusChanged` the events. A failed WinRT call is `Backend`
-//! with its HRESULT as the status.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::sync::mpsc::UnboundedSender;
@@ -18,7 +14,6 @@ use crate::{
 
 pub(crate) struct NativeBackend;
 
-// IANA ifType values NetworkAdapter.IanaInterfaceType reports.
 const IF_TYPE_ETHERNET: u32 = 6;
 const IF_TYPE_PPP: u32 = 23;
 const IF_TYPE_PROP_VIRTUAL: u32 = 53;
@@ -27,7 +22,6 @@ const IF_TYPE_TUNNEL: u32 = 131;
 const IF_TYPE_WWANPP: u32 = 243;
 const IF_TYPE_WWANPP2: u32 = 244;
 
-/// The registered handler's token and the sink it nudges.
 struct Watch {
     token: i64,
     sink: Arc<Mutex<Option<UnboundedSender<PlatformEvent>>>>,
@@ -39,7 +33,6 @@ fn hresult(error: windows::core::Error) -> ConnectivityError {
     ConnectivityError::new(ErrorKind::Backend).with_status(i64::from(error.code().0))
 }
 
-/// What an adapter's IANA type means.
 fn iana_type(if_type: u32) -> ConnectionType {
     match if_type {
         IF_TYPE_ETHERNET => ConnectionType::Ethernet,
@@ -50,7 +43,6 @@ fn iana_type(if_type: u32) -> ConnectionType {
     }
 }
 
-/// Higher is stronger; a VPN sorts after the path it runs over.
 fn strength(connection: ConnectionType) -> u8 {
     match connection {
         ConnectionType::Ethernet => 6,
@@ -62,7 +54,6 @@ fn strength(connection: ConnectionType) -> u8 {
     }
 }
 
-/// Live types strongest first, without duplicates.
 fn ordered(mut types: Vec<ConnectionType>) -> Vec<ConnectionType> {
     types.sort_by_key(|t| std::cmp::Reverse(strength(*t)));
     types.dedup();
@@ -89,7 +80,6 @@ fn read() -> Result<PlatformSnapshot, windows::core::Error> {
         }
         types.push(profile_type(&profile)?);
     }
-    // No Internet profile is not an error: nothing reaches the Internet.
     let Ok(internet) = NetworkInformation::GetInternetConnectionProfile() else {
         return Ok(PlatformSnapshot {
             types: ordered(types),
@@ -102,7 +92,6 @@ fn read() -> Result<PlatformSnapshot, windows::core::Error> {
     let metered = cost_type == NetworkCostType::Fixed || cost_type == NetworkCostType::Variable;
     let is_expensive = metered || cost.Roaming()?;
     let kind = profile_type(&internet)?;
-    // A missing SSID (no Wi-Fi, no location consent) is None, not an error.
     let ssid = if internet.IsWlanConnectionProfile()? {
         internet
             .WlanConnectionProfileDetails()

@@ -9,6 +9,5 @@ license = "MIT"
 repository = "https://github.com/SuperNSH/connectivity"
 
 [workspace.lints.rust]
-missing_docs = "warn"
 unreachable_pub = "deny"
 private_interfaces = "deny"

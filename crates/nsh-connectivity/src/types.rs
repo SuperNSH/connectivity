@@ -1,35 +1,21 @@
-//! The values the API reports: connection types, reachability, the state and its details.
-
 use std::time::Duration;
 
-/// A kind of connection: the union of connectivity_plus's and netinfo's sets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum ConnectionType {
-    /// The platform could not tell.
     #[default]
     Unknown,
-    /// Nothing is live.
     None,
-    /// A cellular radio (connectivity_plus's `mobile`).
     Cellular,
-    /// Wi-Fi.
     Wifi,
-    /// Bluetooth tethering.
     Bluetooth,
-    /// Wired Ethernet.
     Ethernet,
-    /// WiMAX.
     WiMax,
-    /// A VPN, reported after the path it runs over.
     Vpn,
-    /// A satellite link.
     Satellite,
-    /// A live link of no kind above.
     Other,
 }
 
 impl ConnectionType {
-    /// The TS string: `"wifi"`, `"cellular"`, ...
     pub fn as_str(self) -> &'static str {
         match self {
             ConnectionType::Unknown => "unknown",
@@ -46,20 +32,15 @@ impl ConnectionType {
     }
 }
 
-/// Whether the Internet answered the reachability probe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Reachability {
-    /// No probe answer yet.
     #[default]
     Unknown,
-    /// The probe got its 204.
     Reachable,
-    /// The probe got anything else, or nothing.
     Unreachable,
 }
 
 impl Reachability {
-    /// The TS string.
     pub fn as_str(self) -> &'static str {
         match self {
             Reachability::Unknown => "unknown",
@@ -69,21 +50,15 @@ impl Reachability {
     }
 }
 
-/// A cellular network's generation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CellularGeneration {
-    /// 2G.
     Generation2,
-    /// 3G.
     Generation3,
-    /// 4G.
     Generation4,
-    /// 5G.
     Generation5,
 }
 
 impl CellularGeneration {
-    /// The TS string: `"2g"` to `"5g"`.
     pub fn as_str(self) -> &'static str {
         match self {
             CellularGeneration::Generation2 => "2g",
@@ -94,19 +69,14 @@ impl CellularGeneration {
     }
 }
 
-/// What one reachability probe found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ProbeOutcome {
-    /// HTTP 204.
     Reachable,
-    /// Another complete HTTP response: something answered, the Internet did not.
     CaptivePortal,
-    /// A timeout or a transport error.
     Unreachable,
 }
 
 impl ProbeOutcome {
-    /// The TS string.
     pub fn as_str(self) -> &'static str {
         match self {
             ProbeOutcome::Reachable => "reachable",
@@ -116,63 +86,39 @@ impl ProbeOutcome {
     }
 }
 
-/// The interface a backend reports for the current path.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct InterfaceInfo {
-    /// The OS's name for it, such as `en0` or `wlan0`.
     pub name: String,
-    /// Its connection type.
     pub r#type: ConnectionType,
-    /// Its address, when the backend reads one.
     pub ip_address: Option<String>,
-    /// Its subnet mask, when the backend reads one.
     pub subnet: Option<String>,
-    /// The Wi-Fi network's name; `None` when unread or not permitted.
     pub ssid: Option<String>,
 }
 
-/// What is known about a live connection (netinfo's `details`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct NetworkDetails {
-    /// The path is metered or otherwise expensive.
     pub is_connection_expensive: bool,
-    /// The last probe got a non-204 answer.
     pub captive_portal: bool,
-    /// The Wi-Fi network's name.
     pub ssid: Option<String>,
-    /// The access point's BSSID.
     pub bssid: Option<String>,
-    /// Signal strength, 0 to 100.
     pub strength: Option<u8>,
-    /// The interface's address.
     pub ip_address: Option<String>,
-    /// The interface's subnet mask.
     pub subnet: Option<String>,
-    /// The Wi-Fi frequency.
     pub frequency_mhz: Option<u32>,
-    /// The link speed.
     pub link_speed_mbps: Option<u32>,
-    /// The cellular generation.
     pub cellular_generation: Option<CellularGeneration>,
-    /// The cellular carrier.
     pub carrier: Option<String>,
 }
 
-/// The network as an app sees it (netinfo's `NetInfoState`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NetworkState {
-    /// The strongest live connection, or `None`.
     pub connection_type: ConnectionType,
-    /// Something is live.
     pub is_connected: bool,
-    /// The latest probe answer.
     pub is_internet_reachable: Reachability,
-    /// `None` exactly when `is_connected` is false.
     pub details: Option<NetworkDetails>,
 }
 
 impl NetworkState {
-    /// Nothing live.
     pub fn disconnected() -> Self {
         NetworkState {
             connection_type: ConnectionType::None,
@@ -183,27 +129,18 @@ impl NetworkState {
     }
 }
 
-/// What a backend reports for one moment.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PlatformSnapshot {
-    /// The live types, strongest first; empty means nothing is live.
     pub types: Vec<ConnectionType>,
-    /// The current interface, when the backend names one.
     pub interface: Option<InterfaceInfo>,
-    /// The path is metered.
     pub is_expensive: bool,
 }
 
-/// How the probe and the event pipeline behave.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Configuration {
-    /// The URL the probe GETs; 204 means reachable.
     pub reachability_url: String,
-    /// The probe's deadline.
     pub reachability_timeout: Duration,
-    /// How long platform events must stay quiet before the state is re-read.
     pub debounce: Duration,
-    /// Probe after each debounced change.
     pub probe_on_events: bool,
 }
 
@@ -218,7 +155,6 @@ impl Default for Configuration {
     }
 }
 
-/// The never-empty list connectivity_plus reports: `[None]` alone when nothing is live.
 pub(crate) fn listed(types: &[ConnectionType]) -> Vec<ConnectionType> {
     if types.is_empty() {
         vec![ConnectionType::None]
@@ -227,7 +163,6 @@ pub(crate) fn listed(types: &[ConnectionType]) -> Vec<ConnectionType> {
     }
 }
 
-/// The state a snapshot gives, with the reachability known for it.
 pub(crate) fn state_of(
     snapshot: &PlatformSnapshot,
     reachability: Reachability,

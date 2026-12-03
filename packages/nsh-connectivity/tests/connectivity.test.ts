@@ -14,10 +14,6 @@ import {
   scriptedProbe,
 } from "../src";
 
-// One test per edge case in docs/goals.md, through the public API over `memoryBackend`, on a
-// manual clock. Reachability is a scripted probe or `httpProbe` over a scripted fetch: no test
-// touches the network.
-
 const DEBOUNCE = 500;
 
 function setup(probe: Probe, configuration: Partial<Configuration> = {}) {
@@ -36,7 +32,6 @@ function snapshot(types: ConnectionType[], isExpensive = false): PlatformSnapsho
   };
 }
 
-/** A fetch answering `status`, recording the URLs asked. */
 function answering(status: number, seen: string[] = []): FetchLike {
   return (url) => {
     seen.push(url);
@@ -44,7 +39,6 @@ function answering(status: number, seen: string[] = []): FetchLike {
   };
 }
 
-/** Records how a promise settles, and how many times. */
 function track<T>(promise: Promise<T>) {
   const tracked = { settled: 0, value: undefined as T | undefined, error: undefined as unknown };
   promise.then(
@@ -76,7 +70,6 @@ test("probe204MeansReachable", async () => {
 });
 
 test("probeTimeoutResolvesOnceUnreachable", async () => {
-  // A fetch that never answers: only the deadline ends the probe.
   const { connectivity, clock } = setup(httpProbe(() => new Promise(() => {})));
   const pending = track(connectivity.refresh());
   await clock.advance(9999);
@@ -239,7 +232,6 @@ test("unsupportedPlatformNotAvailableNoPanic", async () => {
   await expect(connectivity.refresh()).rejects.toMatchObject(code);
   await expect(connectivity.state()).rejects.toMatchObject(code);
   await expect(connectivity.checkConnectivity()).rejects.toMatchObject(code);
-  // No synchronous throw: a listener simply hears nothing.
   const heard: NetworkState[] = [];
   const stop = connectivity.addEventListener((state) => heard.push(state));
   await clock.settle();
@@ -281,7 +273,6 @@ test("onConnectivityChangedDistinctNeverEmpty", async () => {
   await clock.settle();
   expect(lists).toEqual([["wifi"]]);
 
-  // The same list again is not re-emitted, even though the probe changed the state.
   expect(backend.emitEvent()).toBe(true);
   await clock.advance(DEBOUNCE * 2);
   expect(lists).toEqual([["wifi"]]);
@@ -324,7 +315,6 @@ test("droppedSubscriptionStopsCleanly", async () => {
   expect(dropped.length).toBe(1);
   expect(kept[kept.length - 1]?.connectionType).toBe("ethernet");
 
-  // The last listener gone, the watch ends once.
   keep();
   expect(backend.stopped()).toBe(1);
   expect(backend.emitEvent()).toBe(false);

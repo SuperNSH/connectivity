@@ -1,16 +1,11 @@
-//! The reachability probe: a GET whose 204 means the Internet answered.
-
 use std::time::Duration;
 
 use crate::{backend::BackendFuture, types::ProbeOutcome};
 
-/// What answers "is the Internet there". [`HttpProbe`] by default; a test passes its own.
 pub trait Probe: Send + Sync {
-    /// GETs `url` and classifies the answer. The core also bounds it by `timeout`.
     fn probe(&self, url: &str, timeout: Duration) -> BackendFuture<'_, ProbeOutcome>;
 }
 
-/// 204 is reachable; any other complete response is a portal answering for the Internet.
 pub fn classify(status: u16) -> ProbeOutcome {
     if status == 204 {
         ProbeOutcome::Reachable
@@ -19,7 +14,6 @@ pub fn classify(status: u16) -> ProbeOutcome {
     }
 }
 
-/// The HTTP probe: ureq with rustls on native targets, the browser's `fetch` on the web.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct HttpProbe;
 
@@ -35,7 +29,6 @@ impl Probe for HttpProbe {
     }
 }
 
-/// One GET with no redirects followed: a portal's 302 is its own answer.
 #[cfg(not(target_arch = "wasm32"))]
 fn get(url: &str, timeout: Duration) -> ProbeOutcome {
     let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -59,9 +52,6 @@ impl Probe for HttpProbe {
     }
 }
 
-/// `fetch(url, { signal: AbortSignal.timeout(ms) })` off the global, in a window or a worker.
-/// A cross-origin URL must allow CORS, or the browser hides the status and this reads
-/// unreachable.
 #[cfg(target_arch = "wasm32")]
 async fn web_get(url: &str, timeout: Duration) -> ProbeOutcome {
     use wasm_bindgen::{JsCast, JsValue};

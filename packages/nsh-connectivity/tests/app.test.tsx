@@ -1,7 +1,6 @@
 import { expect, open, test } from "nsh/test";
 
 test("the screen shows the platform's types or a coded error, and stop says so", async () => {
-  // The real Rust backend answers: a snapshot only, so nothing goes over the network.
   const app = await open("../App.tsx");
   await app.waitFor(
     "text:/^(types (none|unknown|cellular|wifi|bluetooth|ethernet|wimax|vpn|satellite|other)(,[a-z]+)*|error ERR_CONNECTIVITY_[A-Z_]+)$/",

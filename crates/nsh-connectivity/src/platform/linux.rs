@@ -1,9 +1,3 @@
-//! Linux: netdev reads the interface table, if-watch streams netlink address events.
-//!
-//! netdev marks the default-route interface during enumeration (its `gateway` feature), which
-//! answers `get_default_interface` without a second pass. Linux exposes no metered hint, so
-//! `is_expensive` is always false here.
-
 use std::future::poll_fn;
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::Duration;
@@ -20,18 +14,14 @@ use crate::types::{ConnectionType, InterfaceInfo, PlatformSnapshot};
 
 pub(crate) struct NativeBackend;
 
-/// A netlink enumeration is local syscalls, but not free; five seconds is far beyond a healthy one.
 const SNAPSHOT_DEADLINE: Duration = Duration::from_secs(5);
 
-/// One address watch per process: the platform has one address table, so a later `watch` replaces
-/// the earlier one. Holds the loop's stop sender; the loop itself is owned by the runtime.
 static WATCH: LazyLock<Mutex<Option<WatchState>>> = LazyLock::new(|| Mutex::new(None));
 
 struct WatchState {
     stop: watch::Sender<bool>,
 }
 
-/// An io failure is the platform's own service failing; the errno rides along when there is one.
 fn io_error(err: std::io::Error) -> ConnectivityError {
     match err.raw_os_error() {
         Some(errno) => ConnectivityError::new(ErrorKind::Backend).with_status(i64::from(errno)),
@@ -39,7 +29,6 @@ fn io_error(err: std::io::Error) -> ConnectivityError {
     }
 }
 
-/// The connection a live interface provides. Loopback (and anything down) is not connectivity.
 fn connection_type(iface: &Interface) -> Option<ConnectionType> {
     if iface.is_loopback() {
         return None;
@@ -57,18 +46,13 @@ fn connection_type(iface: &Interface) -> Option<ConnectionType> {
         InterfaceType::Wman => Some(ConnectionType::WiMax),
         InterfaceType::Tunnel => Some(ConnectionType::Vpn),
         InterfaceType::Loopback => None,
-        // TUN devices report ARPHRD_NONE; netdev's flag heuristic is the only VPN signal for them.
         InterfaceType::Unknown | InterfaceType::UnknownWithValue(_) if iface.is_tun() => {
             Some(ConnectionType::Vpn)
         }
-        // DSL, PPP, serial and other odd links carry data without naming a radio; the strongest
-        // conventional kind outranks them all below.
         _ => Some(ConnectionType::Other),
     }
 }
 
-/// Higher is a stronger connection; a VPN rides on top of an underlying path, so it ranks below
-/// the radios that carry it.
 fn type_strength(connection: ConnectionType) -> u8 {
     match connection {
         ConnectionType::Ethernet => 80,
@@ -88,8 +72,6 @@ fn interface_strength(iface: &Interface) -> u8 {
     connection_type(iface).map_or(0, type_strength)
 }
 
-/// The interface's addresses. An SSID needs NetworkManager over D-Bus, which netdev does not
-/// read, so it stays `None`.
 fn interface_info(iface: &Interface) -> InterfaceInfo {
     let (ip_address, subnet) = match (iface.ipv4.first(), iface.ipv6.first()) {
         (Some(v4), _) => (Some(v4.addr().to_string()), Some(v4.netmask().to_string())),
@@ -105,8 +87,6 @@ fn interface_info(iface: &Interface) -> InterfaceInfo {
     }
 }
 
-/// The snapshot for one moment: live interfaces only, strongest type first, and the default-route
-/// interface (falling back to the strongest live one) as the reported interface.
 fn snapshot_from_interfaces(mut interfaces: Vec<Interface>) -> PlatformSnapshot {
     interfaces.retain(|iface| iface.is_up() && iface.is_running() && !iface.is_loopback());
     interfaces.sort_by(|a, b| {
@@ -147,16 +127,12 @@ fn lock_watch() -> std::sync::MutexGuard<'static, Option<WatchState>> {
 impl Backend for NativeBackend {
     fn snapshot(&self) -> BackendFuture<'_, Result<PlatformSnapshot, ConnectivityError>> {
         Box::pin(async move {
-            // netdev reads netlink and /sys: blocking work, kept off the async thread and bounded.
             let Ok(handle) = tokio::runtime::Handle::try_current() else {
-                // No runtime to block: the reads are local and resolve here.
                 return Ok(enumerate());
             };
             let join = handle.spawn_blocking(enumerate);
             match tokio::time::timeout(SNAPSHOT_DEADLINE, join).await {
                 Ok(Ok(snapshot)) => Ok(snapshot),
-                // The task panicked or was cancelled; a timed-out enumeration also finishes on
-                // its own. Either way this call resolves exactly once.
                 Ok(Err(_)) => Err(ConnectivityError::new(ErrorKind::Backend)),
                 Err(_) => Err(ConnectivityError::new(ErrorKind::Timeout)),
             }
@@ -164,7 +140,6 @@ impl Backend for NativeBackend {
     }
 
     fn watch(&self, sink: UnboundedSender<PlatformEvent>) -> Result<(), ConnectivityError> {
-        // IfWatcher's socket registers with the tokio reactor, so a runtime must already exist.
         let handle = tokio::runtime::Handle::try_current()
             .map_err(|_| ConnectivityError::new(ErrorKind::Backend))?;
         let mut watcher = IfWatcher::new().map_err(io_error)?;
@@ -172,13 +147,9 @@ impl Backend for NativeBackend {
         {
             let mut guard = lock_watch();
             if let Some(previous) = guard.replace(WatchState { stop: stop.clone() }) {
-                // Wake the replaced loop even if it never sees another event.
                 let _ = previous.stop.send(true);
             }
         }
-        // The loop forwards one PlatformEvent per if-watch Up/Down event. It sends only while it
-        // holds the watch lock and its own stop sender is still registered, so a replaced or
-        // stopped loop pushes no further event.
         let task_stop = stop;
         let _watch_loop = handle.spawn(async move {
             loop {
@@ -222,7 +193,6 @@ mod tests {
     use netdev::interface::types::InterfaceType;
     use std::net::{Ipv4Addr, Ipv6Addr};
 
-    // Linux if(3) flag bits: UP 0x1, LOOPBACK 0x8, POINTOPOINT 0x10, RUNNING 0x40.
     const UP_RUNNING: u32 = 0x1 | 0x40;
     const UP_RUNNING_LOOPBACK: u32 = 0x1 | 0x40 | 0x8;
     const UP_RUNNING_POINT_TO_POINT: u32 = 0x1 | 0x40 | 0x10;
@@ -330,7 +300,6 @@ mod tests {
                 ConnectionType::Vpn
             ]
         );
-        // Without a default-route mark, the strongest live interface is the reported one.
         assert_eq!(snapshot.interface.expect("strongest reported").name, "eth0");
     }
 
@@ -404,14 +373,12 @@ mod tests {
         NativeBackend
             .watch(sink)
             .expect("netlink watch needs no privileges");
-        // if-watch first delivers the current address table as Up events.
         let first = tokio::time::timeout(std::time::Duration::from_secs(5), events.recv()).await;
         assert!(first.is_ok_and(|event| event.is_some()), "no initial event");
 
         NativeBackend.stop_watching();
         NativeBackend.stop_watching();
 
-        // Draining must reach a closed channel: no event is pushed after stop_watching returns.
         let mut drained = 0;
         loop {
             match tokio::time::timeout(std::time::Duration::from_secs(5), events.recv()).await {

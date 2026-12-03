@@ -1,7 +1,6 @@
 import { mount, signal, Text, View } from "nsh";
 import { Connectivity, memoryBackend, scriptedProbe, useNetInfo } from "../src";
 
-// A screen for the useNetInfo test: a memory backend the buttons drive, on the app's clock.
 const backend = memoryBackend();
 const connectivity = new Connectivity({ backend, probe: scriptedProbe("reachable").probe });
 const shown = signal(true);
@@ -21,7 +20,6 @@ function App() {
   };
   const hide = () => {
     shown.set(false);
-    // Read after the component's cleanup ran.
     setTimeout(() => stopped.set(backend.stopped()), 0);
   };
   return (

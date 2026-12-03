@@ -1,7 +1,3 @@
-//! One test per edge case in docs/goals.md, through the public API over `FakeBackend`. Timing
-//! runs on tokio's paused clock; reachability is a `FakeProbe` or a loopback HTTP server, so
-//! nothing leaves the machine.
-
 use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},
@@ -17,7 +13,6 @@ use nsh_connectivity::{
 
 const DEBOUNCE: Duration = Duration::from_millis(500);
 
-/// A loopback server: `/generate_204` answers 204, `/portal` 200, `/stall` never answers.
 struct Server {
     base: String,
     paths: Arc<Mutex<Vec<String>>>,
@@ -63,7 +58,6 @@ fn answer(mut stream: TcpStream, seen: &Mutex<Vec<String>>) {
         "/generate_204" => "204 No Content",
         "/portal" => "200 OK",
         _ => {
-            // A stalled answer: hold the connection open past any test's deadline.
             thread::sleep(Duration::from_secs(30));
             return;
         }
@@ -167,7 +161,6 @@ async fn http_probe_against_a_stalled_server_is_unreachable() {
 
 #[tokio::test]
 async fn probe_transport_error_is_unreachable() {
-    // A port bound and released at once: nothing listens there, so connecting is refused.
     let url = {
         let closed = TcpListener::bind("127.0.0.1:0").expect("loopback bind");
         format!("http://{}/generate_204", closed.local_addr().expect("addr"))
@@ -467,7 +460,6 @@ async fn on_connectivity_changed_distinct_never_empty() {
         .expect("stream");
     assert_eq!(stream.next().await, Some(vec![ConnectionType::Wifi]));
 
-    // The same list again is not re-emitted.
     assert!(backend.emit_event());
     let repeat = tokio::time::timeout(DEBOUNCE * 4, stream.next()).await;
     assert!(repeat.is_err(), "re-emitted an equal list: {repeat:?}");
@@ -517,7 +509,6 @@ async fn dropped_subscription_stops_cleanly() {
         ConnectionType::Ethernet
     );
 
-    // The last subscriber gone, the loop retires and the watch ends once.
     drop(kept);
     tokio::time::sleep(DEBOUNCE).await;
     assert_eq!(backend.stopped(), 1);
@@ -539,7 +530,6 @@ async fn stop_cancels_in_flight_operations() {
     connectivity.stop();
     let result = pending.await;
     assert_eq!(code(result), "ERR_CONNECTIVITY_CANCELLED");
-    // Nothing else is left waiting on the cancelled cycle.
     probe.set_outcome(Some(ProbeOutcome::Reachable));
     assert!(connectivity.refresh().await.is_ok());
 }
