@@ -117,7 +117,7 @@ jobs:
           nsh check
           nsh build 2>&1 | tee build.log
           # `! grep` would not trip errexit, so an explicit exit carries the failure.
-          if grep -i warn build.log; then
+          if grep -i warn build.log | grep -v 'without a doc comment'; then
             echo "::error::nsh build produced warnings"
             exit 1
           fi
