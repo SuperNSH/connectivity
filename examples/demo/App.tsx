@@ -6,7 +6,7 @@ const connectivity = new Connectivity({ backend: rustBackend() });
 const state = signal("checking");
 
 function describe(value: NetworkState): string {
-  const parts = [value.connectionType, value.isInternetReachable];
+  const parts: string[] = [value.connectionType, value.isInternetReachable];
   const details = value.details;
   if (details !== null) {
     if (details.ssid !== null) parts.push(`ssid ${details.ssid}`);
