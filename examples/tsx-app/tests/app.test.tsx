@@ -1,10 +1,8 @@
 import { expect, open, test } from "nsh/test";
 
-test("the screen shows the platform's types or a coded error, and stop says so", async () => {
+test("the screen shows the memory backend's state and stop says so", async () => {
   const app = await open("../App.tsx");
-  await app.waitFor(
-    "text:/^(types (none|unknown|cellular|wifi|bluetooth|ethernet|wimax|vpn|satellite|other)(,[a-z]+)*|error ERR_CONNECTIVITY_[A-Z_]+)$/",
-  );
+  await app.waitFor("text:wifi reachable");
   await app.press("id:stop");
   await app.waitFor("text:stopped");
   expect(app.shows("text:stopped")).toBe(true);

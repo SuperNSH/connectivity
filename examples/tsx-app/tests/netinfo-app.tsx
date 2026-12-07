@@ -1,5 +1,5 @@
 import { mount, signal, Text, View } from "nsh";
-import { Connectivity, memoryBackend, scriptedProbe, useNetInfo } from "../src";
+import { Connectivity, memoryBackend, scriptedProbe, useNetInfo } from "nsh-connectivity";
 
 const backend = memoryBackend();
 const connectivity = new Connectivity({ backend, probe: scriptedProbe("reachable").probe });

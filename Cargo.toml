@@ -1,13 +1,62 @@
-[workspace]
-resolver = "3"
-members = ["crates/nsh-connectivity"]
-
-[workspace.package]
+[package]
+name = "nsh-connectivity"
+description = "Network status, change events, and real internet reachability."
 version = "0.0.1"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/SuperNSH/connectivity"
+authors = ["hmziqrs"]
+readme = "README.md"
+keywords = ["nshm", "nsh", "connectivity", "network", "reachability"]
+include = ["/Cargo.toml", "/LICENSE", "/README.md", "/nsh.json", "/src/**", "/tsx/**"]
+
+[workspace]
+exclude = ["examples"]
+resolver = "3"
 
 [workspace.lints.rust]
 unreachable_pub = "deny"
 private_interfaces = "deny"
+
+[lib]
+name = "nsh_connectivity"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+nsh-core = "0.8.1"
+thiserror = "2"
+tokio = { version = "1", default-features = false, features = ["sync", "time", "rt", "macros"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+block2 = "0.6.2"
+dispatch2 = "0.3.1"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", features = ["std", "Foundation", "Networking_Connectivity"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+netdev = "0.47"
+if-watch = { version = "3.2", default-features = false, features = ["tokio"] }
+
+# NSH 0.8.1's web runtime is built with wasm-bindgen 0.2.129; a caret bump breaks its function table check.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-sys = { version = "=0.3.106", features = ["Window", "Navigator", "Worker", "WorkerNavigator", "Request", "RequestInit", "AbortSignal", "Response", "Headers"] }
+wasm-bindgen = "=0.2.129"
+wasm-bindgen-futures = "=0.4.79"
+js-sys = "=0.3.106"
+
+[dev-dependencies]
+tokio = { version = "1", default-features = false, features = ["sync", "time", "rt", "macros", "test-util"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread"] }

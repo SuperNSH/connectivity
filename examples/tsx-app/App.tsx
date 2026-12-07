@@ -1,16 +1,17 @@
 import { mount, signal, Text, View } from "nsh";
-import { Connectivity, ConnectivityError } from "./src";
+import { Connectivity, ConnectivityError, memoryBackend, scriptedProbe, WIFI_SNAPSHOT } from "nsh-connectivity";
 
-const connectivity = new Connectivity();
-
+const backend = memoryBackend();
+backend.setSnapshot(WIFI_SNAPSHOT);
+const connectivity = new Connectivity({ backend, probe: scriptedProbe("reachable").probe });
 const message = signal("checking");
 
 function codeOf(error: unknown): string {
   return error instanceof ConnectivityError ? error.code : "unknown error";
 }
 
-connectivity.checkConnectivity().then(
-  (types) => message.set(`types ${types.join(",")}`),
+connectivity.refresh().then(
+  (state) => message.set(`${state.connectionType} ${state.isInternetReachable}`),
   (error: unknown) => message.set(`error ${codeOf(error)}`),
 );
 
