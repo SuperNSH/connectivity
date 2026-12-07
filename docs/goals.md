@@ -1,6 +1,6 @@
 # Goals
 
-Network status, change events, and real internet reachability, delivered as one Rust crate (`crates/nsh-connectivity`) and one TypeScript package (`packages/nsh-connectivity`) with the same API names and the same behavior. The layout follows the biometrics library (local clone under `.refs/biometrics`): one crate, one package, integration tests in both trees, one native module bridging them.
+Network status, change events, and real internet reachability, delivered as one Rust crate at the repository root and one TypeScript package in `tsx/` with the same API names and the same behavior. The layout follows the biometrics library (local clone under `.refs/biometrics`): one crate, one package, integration tests in both trees, one native module bridging them.
 
 The API unions the two references this library is modeled on:
 
@@ -18,11 +18,11 @@ Platforms in scope: Apple, macOS and iOS (NWPathMonitor via Network.framework's 
 Done is what the gates say, nothing else:
 
 1. `cargo fmt --all -- --check` — clean.
-2. `cargo clippy --all-targets -- -D warnings` — clean on the host.
-3. `cargo test --all-targets` — passes, including every Rust test named in [Edge cases](#edge-cases).
-4. In `packages/nsh-connectivity`: `nsh check` passes and `nsh build` passes with no warning.
-5. In `packages/nsh-connectivity`: `nsh test` passes, including every TS test named in [Edge cases](#edge-cases).
-6. `.github/workflows/ci.yml` runs both toolchains on push: the format job; clippy and tests on ubuntu, macos, and windows (each host compiles its own bridge); cross-check clippy for `aarch64-apple-ios`, `aarch64-linux-android`, and `wasm32-unknown-unknown`; the TypeScript job (NSH 0.8.0's `nsh check`, `nsh build`, `nsh test`).
+2. `cargo clippy -p nsh-connectivity --all-targets -- -D warnings` — clean on the host.
+3. `cargo test -p nsh-connectivity --all-targets` — passes, including every Rust test named in [Edge cases](#edge-cases).
+4. In `examples/tsx-app`: `nsh check` passes and `nsh build` passes with no warning.
+5. In `examples/tsx-app`: `nsh test` passes, including every TS test named in [Edge cases](#edge-cases).
+6. `.github/workflows/ci.yml` runs both toolchains on push: the format job; clippy and tests on ubuntu, macos, and windows (each host compiles its own bridge); cross-check clippy for `aarch64-apple-ios`, `aarch64-apple-ios-sim`, `aarch64-linux-android`, and `wasm32-unknown-unknown`; the TypeScript job (NSH 0.8.1's `nsh check`, `nsh build`, `nsh test`).
 
 Every edge case below names its test in both languages, and the suites use those exact names. A case that turns out to be inexpressible in one language's integration suite is recorded here with the reason before the suite lands; there is currently no such case.
 
@@ -169,11 +169,11 @@ Test and platform seams:
 ### Layout
 
 ```
-crates/nsh-connectivity/src/    error.rs types.rs backend.rs fake.rs probe.rs rt.rs lib.rs native.rs
-                                platform/{mod,apple,android,windows,linux,web,unsupported}.rs
-crates/nsh-connectivity/tests/  edge_cases.rs: one named Rust test per edge case
-packages/nsh-connectivity/src/  errors.ts types.ts backend.ts memory.ts probe.ts state.ts netinfo.ts index.ts rust.ts
-packages/nsh-connectivity/tests/ connectivity.test.ts (one named TS test per edge case), errors.test.ts, app.test.tsx
+src/             error.rs types.rs backend.rs fake.rs probe.rs rt.rs lib.rs native.rs
+                 platform/{mod,apple,android,windows,linux,web,unsupported}.rs
+tests/           edge_cases.rs: one named Rust test per edge case
+tsx/             errors.ts types.ts backend.ts memory.ts probe.ts state.ts netinfo.ts index.ts rust.ts
+examples/tsx-app/tests/  connectivity.test.ts (one named TS test per edge case), errors.test.ts, app.test.tsx
 ```
 
 ## Errors
@@ -198,7 +198,7 @@ Every row maps to at least one test below: NotAvailable to 16, PermissionDenied 
 
 ## Edge cases
 
-Both languages drive the public API through the fakes: `FakeBackend` in Rust, `memoryBackend` in TS. Reachability is scripted, never live — `FakeProbe` or a loopback HTTP server in Rust, a scripted probe or `httpProbe` over a scripted fetch in TS — so no test depends on the real Internet. Timing runs on a manual clock: tokio's paused clock in Rust, `manualClock()` in TS. Test names are exact and stable; each row is one test per language, in `crates/nsh-connectivity/tests/` and `packages/nsh-connectivity/tests/`.
+Both languages drive the public API through the fakes: `FakeBackend` in Rust, `memoryBackend` in TS. Reachability is scripted, never live — `FakeProbe` or a loopback HTTP server in Rust, a scripted probe or `httpProbe` over a scripted fetch in TS — so no test depends on the real Internet. Timing runs on a manual clock: tokio's paused clock in Rust, `manualClock()` in TS. Test names are exact and stable; each row is one test per language, in `tests/` and `examples/tsx-app/tests/`.
 
 | # | Case | Must hold | Rust test | TS test |
 |---|---|---|---|---|
