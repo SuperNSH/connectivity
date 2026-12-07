@@ -12,7 +12,7 @@ import {
   type ProbeOutcome,
   type Probe,
   scriptedProbe,
-} from "../src";
+} from "nsh-connectivity";
 
 const DEBOUNCE = 500;
 

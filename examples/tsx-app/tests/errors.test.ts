@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { asConnectivityError, ConnectivityError, type ConnectivityErrorCode } from "../src";
+import { asConnectivityError, ConnectivityError, type ConnectivityErrorCode } from "nsh-connectivity";
 
 const MESSAGES: Record<ConnectivityErrorCode, string> = {
   ERR_CONNECTIVITY_NOT_AVAILABLE:

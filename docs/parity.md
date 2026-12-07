@@ -1,6 +1,6 @@
 # Parity with `connectivity_plus` and `react-native-netinfo`
 
-Every public API of the two references, and what this library does for each. The names come from the sources, not the READMEs: `.refs/plus_plugins/packages/connectivity_plus/connectivity_plus/lib/connectivity_plus.dart` with its platform interface, and `.refs/react-native-netinfo/src/index.ts` with `src/internal/types.ts`, all read 2026-11-11. Ours is `crates/nsh-connectivity` (Rust) and `packages/nsh-connectivity` (TypeScript).
+Every public API of the two references, and what this library does for each. The names come from the sources, not the READMEs: `.refs/plus_plugins/packages/connectivity_plus/connectivity_plus/lib/connectivity_plus.dart` with its platform interface, and `.refs/react-native-netinfo/src/index.ts` with `src/internal/types.ts`, all read 2026-11-11. Ours is the root crate (Rust) and `tsx/` (TypeScript).
 
 Status words:
 
@@ -8,7 +8,7 @@ Status words:
 - **Omitted**: no counterpart, with the reason. An omitted configuration field is not in `Configuration`; a plain-JS caller that passes one changes nothing.
 - **Ours**: no reference API; the row names what this library adds.
 
-What is implemented and which CI run verified it is in the README's Status section (all eight CI jobs green on `master`; the tests drive the fakes, so a "Mapped" row is verified through the public API on fakes and, per host, the live Apple and Linux snapshot tests, never on a device). A "Mapped" row means the API exists; which fields each platform actually fills is in [decisions.md](decisions.md) ("What each backend can and cannot answer"): `bssid`, `strength`, `frequency`, `linkSpeed`, `cellularGeneration` and `carrier` are `None`/`null` on every backend today, and Android has no change events. The testable contract, with a named test for each edge case, is [goals.md](goals.md).
+What is implemented is in the README's Platforms section (the tests drive the fakes, so a "Mapped" row is verified through the public API on fakes and, per host, the live Apple and Linux snapshot tests, never on a device). A "Mapped" row means the API exists; which fields each platform actually fills is in [decisions.md](decisions.md) ("What each backend can and cannot answer"): `bssid`, `strength`, `frequency`, `linkSpeed`, `cellularGeneration` and `carrier` are `None`/`null` on every backend today, and Android has no change events. The testable contract, with a named test for each edge case, is [goals.md](goals.md).
 
 ## `Connectivity` (connectivity_plus)
 
@@ -130,8 +130,8 @@ Values, Rust variant to TS string: `ConnectionType` — `Unknown` -> `"unknown"`
 
 | Item | Why |
 |---|---|
-| Change events on Android (`watch` answers `ERR_CONNECTIVITY_NOT_AVAILABLE`) | Needs a `ConnectivityManager.NetworkCallback` subclass, which is Java a crate can embed as a dex (as `nsh-secure-storage` does); none is written yet. The `ACCESS_NETWORK_STATE` it registers under is declared by NSH 0.8.0 |
-| SSID on Android | Needs `ACCESS_FINE_LOCATION`, which an app declares under `android.permissions` in `nsh.json` (NSH 0.8.0); the crate does not read it, so it reads `None` |
+| Change events on Android (`watch` answers `ERR_CONNECTIVITY_NOT_AVAILABLE`) | Needs a `ConnectivityManager.NetworkCallback` subclass, which is Java a crate can embed as a dex (as `nsh-secure-storage` does); none is written yet. The `ACCESS_NETWORK_STATE` it registers under is declared by NSH 0.8.1 |
+| SSID on Android | Needs `ACCESS_FINE_LOCATION`, which an app declares under `android.permissions` in `nsh.json` (NSH 0.8.1); the crate does not read it, so it reads `None` |
 | SSID on Apple, Linux, Windows | Apple's path API carries none; Linux needs NetworkManager over D-Bus; Windows not read |
 | `bssid`, `strength`, `frequency_mhz`, `link_speed_mbps`, `cellular_generation`, `carrier` | `PlatformSnapshot` as specified in goals.md does not carry them; `None`/`null` everywhere |
 | Satellite on Apple | Needs `nw_path_is_ultra_constrained` (macOS/iOS 26); not read |

@@ -1,8 +1,11 @@
-target/
-.DS_Store
+/target
 Cargo.lock
-.refs/
-node_modules/
-.zcode/workflow-drafts/
 .nsh/
-build.log
+node_modules/
+*.log
+examples/*/Cargo.lock
+examples/*/nsh.lock
+.DS_Store
+.zcode/
+.agents/
+.refs/

@@ -1,0 +1,11 @@
+{
+  "name": "nsh-connectivity tsx",
+  "id": "dev.supernsh.connectivity.tsx",
+  "version": "0.1.0",
+  "build": 1,
+  "entry": "App.tsx",
+  "capabilities": {},
+  "dependencies": {
+    "nsh-connectivity": { "path": "../.." }
+  }
+}

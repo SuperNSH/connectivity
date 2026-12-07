@@ -8,11 +8,11 @@ None. The three questions this repo opened with are decided below; a new questio
 
 ## Decided
 
-### NSH is pinned to 0.7.1 from crates.io
+### NSH is pinned to 0.8.1 from crates.io
 
-The brief left the version open because native features may exist only on NSH's unreleased `main`. `nsh-biometrics` built its released line on `nsh-core = "0.4.0"`, and this crate needs the same `#[native_module]` and `#[class]` machinery, so the crate started on 0.4.0, what biometrics shipped on, and moved to 0.5.0 with the SuperNSH set on 2026-11-11, then to the 0.5.1 bug-fix release (no API changes) on 2026-11-16, to 0.6.0 on 2026-11-18, and to 0.7.1 on 2026-11-25. NSH 0.7 is the first release with `nsh add`, so CI installs the tagged 0.7.1 instead of a nightly.
+The brief left the version open because native features may exist only on NSH's unreleased `main`. `nsh-biometrics` built its released line on `nsh-core = "0.4.0"`, and this crate needs the same `#[native_module]` and `#[class]` machinery, so the crate started on 0.4.0, what biometrics shipped on, and moved to 0.5.0 with the SuperNSH set on 2026-11-11, then to the 0.5.1 bug-fix release (no API changes) on 2026-11-16, to 0.6.0 on 2026-11-18, and to 0.7.1 on 2026-11-25. It moved to 0.8.1 with the unified root layout. NSH 0.7 was the first release with `nsh add`, so CI installs the tagged 0.8.1 instead of a nightly.
 
-One consequence carries over from the biometrics work: NSH writes the Android manifest itself. 0.5.0 declares only `INTERNET`, plus `POST_NOTIFICATIONS` for the notifications capability and `RECORD_AUDIO`/`CAMERA` for web-view media (`crates/nsh-cli/src/android.rs` at v0.5.0), so this crate cannot get `ACCESS_FINE_LOCATION` into an app. Reading the SSID on Android 12+ needs that permission, so the SSID reads `None` there — not an error — until NSH can declare it. The connectivity queries themselves need `ACCESS_NETWORK_STATE`, which 0.5.x does not declare either (`crates/nsh-cli/src/android.rs`, checked against the v0.5.0 source on 2026-11-17): Android then throws `SecurityException`, which the backend reports as `ERR_CONNECTIVITY_PERMISSION_DENIED`. An earlier version of this entry said the queries need no permission; that was wrong. NSH 0.7.1 changes the last point: its manifest declares `ACCESS_NETWORK_STATE` (`crates/nsh-cli/src/android.rs` at v0.7.1, checked 2026-11-25), and `android.permissions` in `nsh.json` lets an app add `ACCESS_FINE_LOCATION` itself, so the SSID is an app choice now, though this crate does not read it on Android yet.
+One consequence carries over from the biometrics work: NSH writes the Android manifest itself. Before 0.7.1 its manifest did not declare `ACCESS_NETWORK_STATE`, so the connectivity queries threw `SecurityException` and the backend reported `ERR_CONNECTIVITY_PERMISSION_DENIED`. NSH 0.7.1 declares it, and `android.permissions` in `nsh.json` lets an app add `ACCESS_FINE_LOCATION` for the SSID. This crate still does not read the SSID on Android, so it reads `None` — not an error.
 
 ### The platform libraries
 
@@ -23,11 +23,11 @@ One consequence carries over from the biometrics work: NSH writes the Android ma
 - **Web: `navigator.onLine` plus `online`/`offline` events, and the probe through the browser's `fetch`.** What netinfo's own web module does; the browser cannot name the radio, so the snapshot reports `wifi` when online and leaves the reachability answer to the probe.
 - **The reachability probe: `ureq` (3, rustls) in the crate on native targets, the browser's `fetch` on wasm.** The same HTTP 204 classification on every target, mirrored in the TS package's own probe. It is GET-only: 204 endpoints reject HEAD, so `reachabilityMethod` is not carried.
 
-The crate manifest (`crates/nsh-connectivity/Cargo.toml`) is the record of the versions; the gates compile against whatever it pins, which is the check that matters here.
+The crate manifest (`Cargo.toml`) is the record of the versions; the gates compile against whatever it pins, which is the check that matters here.
 
 ### All five platforms are in scope
 
-macOS and iOS (one Apple backend), Android, Windows, Linux and the web. CI compiles each host's bridge on its own runner and cross-checks `aarch64-apple-ios`, `aarch64-linux-android` and `wasm32-unknown-unknown`; a target with no bridge gets the unsupported backend, which answers `ERR_CONNECTIVITY_NOT_AVAILABLE` without panicking.
+macOS and iOS (one Apple backend), Android, Windows, Linux and the web. CI compiles each host's bridge on its own runner and cross-checks `aarch64-apple-ios`, `aarch64-apple-ios-sim`, `aarch64-linux-android` and `wasm32-unknown-unknown`; a target with no bridge gets the unsupported backend, which answers `ERR_CONNECTIVITY_NOT_AVAILABLE` without panicking.
 
 ### The references are cloned under `.refs/`
 
@@ -53,7 +53,7 @@ The debounce loop is spawned on the current tokio runtime: NSH polls its tasks i
 ### What each backend can and cannot answer
 
 - Apple: `NWPathMonitor`, twelve C functions declared by hand. A path carries no SSID or addresses, so those are `None`. A VPN is recognised by its tunnel's name (`utun*`, `ipsec*`, `ppp*`, `tun*`, `tap*`), because Network reports it as `other`. Satellite needs `nw_path_is_ultra_constrained` (macOS/iOS 26) and is not read.
-- Android: snapshot only. Change events need a `ConnectivityManager.NetworkCallback` subclass, which is Java code. A crate can ship that: `nsh-secure-storage` embeds a dex and loads it through `InMemoryDexClassLoader`, and NSH 0.7.1 has no mechanism that stops it. The manifest no longer does: `registerDefaultNetworkCallback` needs `ACCESS_NETWORK_STATE`, which NSH 0.7.1 declares. The dex is still unwritten, so `watch` answers `NotAvailable`. No polling fallback was added, since the poll would hit the same permission.
+- Android: snapshot only. Change events need a `ConnectivityManager.NetworkCallback` subclass, which is Java code. A crate can ship that: `nsh-secure-storage` embeds a dex and loads it through `InMemoryDexClassLoader`, and NSH 0.8.1 has no mechanism that stops it. The manifest no longer does: `registerDefaultNetworkCallback` needs `ACCESS_NETWORK_STATE`, which NSH 0.8.1 declares. The dex is still unwritten, so `watch` answers `NotAvailable`. No polling fallback was added, since the poll would hit the same permission.
 - Windows: connection profiles and `NetworkStatusChanged`. IP address and subnet are not read.
 - Linux: netdev and if-watch as planned; no SSID (that needs NetworkManager over D-Bus).
 - Web: `navigator.onLine` reports `wifi` when online; the probe needs a CORS-enabled URL, or the browser hides the status and it reads unreachable.
