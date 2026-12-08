@@ -560,6 +560,30 @@ async fn timeout_error_propagates_with_code() {
     );
 }
 
+#[test]
+fn subscribe_without_a_runtime_is_not_available() {
+    use std::future::Future;
+    use std::task::{Context, Poll, Wake, Waker};
+
+    struct Noop;
+    impl Wake for Noop {
+        fn wake(self: Arc<Self>) {}
+    }
+
+    let connectivity = Connectivity::with_backend(FakeBackend::new());
+    let mut subscribe = Box::pin(connectivity.subscribe());
+    let waker = Waker::from(Arc::new(Noop));
+    let mut context = Context::from_waker(&waker);
+    for _ in 0..16 {
+        if let Poll::Ready(result) = subscribe.as_mut().poll(&mut context) {
+            let error = result.expect_err("no runtime must be NotAvailable");
+            assert_eq!(error.code(), "ERR_CONNECTIVITY_NOT_AVAILABLE");
+            return;
+        }
+    }
+    panic!("subscribe did not settle without a runtime");
+}
+
 #[tokio::test]
 async fn backend_error_propagates_status() {
     let backend = FakeBackend::new();
