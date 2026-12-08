@@ -301,7 +301,7 @@ impl Connectivity {
             );
             if rt::spawn(task).is_err() {
                 self.inner.backend.stop_watching();
-                hub.watching.store(false, Ordering::SeqCst);
+                return Err(ErrorKind::NotAvailable.into());
             }
         }
         shared.hub = Some(hub);

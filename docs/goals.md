@@ -146,7 +146,7 @@ The test fake (`fake.rs`): `FakeBackend::new()` is a device on Wi-Fi, connected;
 
 ### TypeScript package
 
-Exports from `src/index.ts`:
+Exports from `tsx/index.ts`:
 
 | Export | Semantics |
 |---|---|
