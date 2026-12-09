@@ -8,9 +8,9 @@ None. The three questions this repo opened with are decided below; a new questio
 
 ## Decided
 
-### NSH is pinned to 0.8.1 from crates.io
+### NSH is pinned to 0.9.0 from crates.io
 
-The brief left the version open because native features may exist only on NSH's unreleased `main`. `nsh-biometrics` built its released line on `nsh-core = "0.4.0"`, and this crate needs the same `#[native_module]` and `#[class]` machinery, so the crate started on 0.4.0, what biometrics shipped on, and moved to 0.5.0 with the SuperNSH set on 2026-11-11, then to the 0.5.1 bug-fix release (no API changes) on 2026-11-16, to 0.6.0 on 2026-11-18, and to 0.7.1 on 2026-11-25. It moved to 0.8.1 with the unified root layout. NSH 0.7 was the first release with `nsh add`, so CI installs the tagged 0.8.1 instead of a nightly.
+The brief left the version open because native features may exist only on NSH's unreleased `main`. `nsh-biometrics` built its released line on `nsh-core = "0.4.0"`, and this crate needs the same `#[native_module]` and `#[class]` machinery, so the crate started on 0.4.0, what biometrics shipped on, and moved to 0.5.0 with the SuperNSH set on 2026-11-11, then to the 0.5.1 bug-fix release (no API changes) on 2026-11-16, to 0.6.0 on 2026-11-18, and to 0.7.1 on 2026-11-25. It moved to 0.8.1 with the unified root layout, and to 0.9.0 on 2026-12-09. NSH 0.7 was the first release with `nsh add`, so CI installs the tagged 0.8.1 instead of a nightly.
 
 One consequence carries over from the biometrics work: NSH writes the Android manifest itself. Before 0.7.1 its manifest did not declare `ACCESS_NETWORK_STATE`, so the connectivity queries threw `SecurityException` and the backend reported `ERR_CONNECTIVITY_PERMISSION_DENIED`. NSH 0.7.1 declares it, and `android.permissions` in `nsh.json` lets an app add `ACCESS_FINE_LOCATION` for the SSID. This crate still does not read the SSID on Android, so it reads `None` — not an error.
 

@@ -19,7 +19,7 @@ In the app's directory:
 nsh add nsh-connectivity
 ```
 
-Needs NSH 0.8.1 or later.
+Needs NSH 0.9.0 or later.
 
 The TSX imports are `nsh-connectivity`, `nsh-connectivity/rust` and `nsh-connectivity/memory`.
 
