@@ -48,7 +48,7 @@ Add the crate to `Cargo.toml`:
 
 ```toml
 [dependencies]
-nsh-connectivity = "0.0.1"
+nsh-connectivity = "0.1"
 ```
 
 ```rust
