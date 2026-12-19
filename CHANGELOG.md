@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.2.0] - 2026-12-18
+
+- Require NSH 0.10.1.
+
 ## [0.1.0] - 2026-12-09
 
 - Move the crate and TypeScript package to the unified root layout, and require NSH 0.9.0.
