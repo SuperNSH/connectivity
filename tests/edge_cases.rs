@@ -566,7 +566,7 @@ fn subscribe_without_a_runtime_is_not_available() {
     use std::task::{Context, Poll, Waker};
 
     let connectivity = Connectivity::with_backend(FakeBackend::new());
-    let mut subscribe = Box::pin(connectivity.subscribe());
+    let mut subscribe = std::pin::pin!(connectivity.subscribe());
     let mut context = Context::from_waker(Waker::noop());
     for _ in 0..16 {
         if let Poll::Ready(result) = subscribe.as_mut().poll(&mut context) {
