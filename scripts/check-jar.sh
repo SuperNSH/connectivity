@@ -20,10 +20,8 @@ mkdir -p "$WORK/a" "$WORK/b"
 (cd "$WORK/b" && unzip -q "$JAR")
 cp "$WORK/committed.jar" "$JAR"
 cp "$WORK/committed.sources" "$JAR.sources"
-list() { (cd "$1" && find . -type f ! -path './META-INF/*' | sort); }
-if ! diff <(list "$WORK/a") <(list "$WORK/b") >/dev/null; then
+if ! diff -r -x META-INF "$WORK/a" "$WORK/b"; then
   echo "android/nsh-connectivity.jar is stale: its classes differ from the sources. Run scripts/build-jar.sh." >&2
-  diff <(list "$WORK/a") <(list "$WORK/b") || true
   exit 1
 fi
 echo "android/nsh-connectivity.jar matches its sources"
