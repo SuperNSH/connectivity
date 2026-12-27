@@ -8,6 +8,7 @@ use crate::{
     types::PlatformSnapshot,
 };
 
+#[derive(Default)]
 pub(crate) struct NativeBackend;
 
 impl Backend for NativeBackend {

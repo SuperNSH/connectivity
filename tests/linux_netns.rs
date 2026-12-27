@@ -53,9 +53,10 @@ fn container_bridge() {
 fn handle() -> Connectivity {
     let connectivity =
         Connectivity::new().with_probe(FakeProbe::answering(ProbeOutcome::Reachable));
-    let mut config = Configuration::default();
-    config.debounce = Duration::from_millis(100);
-    connectivity.configure(config);
+    connectivity.configure(Configuration {
+        debounce: Duration::from_millis(100),
+        ..Configuration::default()
+    });
     connectivity
 }
 

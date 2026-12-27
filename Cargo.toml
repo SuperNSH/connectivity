@@ -8,7 +8,22 @@ repository = "https://github.com/SuperNSH/connectivity"
 authors = ["hmziqrs"]
 readme = "README.md"
 keywords = ["nshm", "nsh", "connectivity", "network", "reachability"]
-include = ["/Cargo.toml", "/LICENSE", "/README.md", "/nsh.json", "/src/**", "/tsx/**"]
+include = [
+    "/Cargo.toml",
+    "/LICENSE",
+    "/README.md",
+    "/nsh.json",
+    "/src/**",
+    "/tsx/**",
+    "/android/**",
+]
+
+[package.metadata.nsh.android]
+libraries = ["android/nsh-connectivity.jar"]
+permissions = [
+    "android.permission.ACCESS_WIFI_STATE",
+    "android.permission.READ_BASIC_PHONE_STATE",
+]
 
 [workspace]
 exclude = ["examples"]
@@ -31,26 +46,53 @@ thiserror = "2"
 tokio = { version = "1", default-features = false, features = ["sync", "time", "rt", "macros"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-ureq = { version = "3", default-features = false, features = ["rustls"] }
+ureq = { version = "3.6", default-features = false, features = ["rustls"] }
+
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
+ureq = { version = "3.6", default-features = false, features = ["rustls", "platform-verifier"] }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 block2 = "0.6.2"
 dispatch2 = "0.3.1"
+libc = "0.2"
+objc2 = "0.6.4"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSObject", "NSString", "NSArray", "NSDictionary", "NSValue", "NSError"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-wlan = { version = "0.3.2", default-features = false, features = ["std", "CoreWLANTypes", "CWChannel", "CWInterface", "CWWiFiClient"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2-core-telephony = { version = "0.3.2", default-features = false, features = ["std", "CTTelephonyNetworkInfo"] }
+objc2-network-extension = { version = "0.3.2", default-features = false, features = ["std", "block2"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
 ndk-context = "0.1"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "0.62", features = ["std", "Foundation", "Networking_Connectivity"] }
+ureq = { version = "3.6", default-features = false, features = ["win-system-proxy"] }
+windows = { version = "0.62", features = [
+    "std",
+    "Foundation",
+    "Networking_Connectivity",
+    "Networking_NetworkOperators",
+    "Security_Authorization_AppCapabilityAccess",
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_NetworkManagement_WiFi",
+    "Win32_Networking_WinSock", "Win32_System_LibraryLoader",
+] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 netdev = "0.47"
-if-watch = { version = "3.2", default-features = false, features = ["tokio"] }
+netlink-sys = { version = "0.9", features = ["tokio_socket"] }
+zbus = { version = "6", default-features = false, features = ["tokio"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 
 # NSH 0.8.1's web runtime is built with wasm-bindgen 0.2.129; a caret bump breaks its function table check.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-web-sys = { version = "=0.3.106", features = ["Window", "Navigator", "Worker", "WorkerNavigator", "Request", "RequestInit", "AbortSignal", "Response", "Headers"] }
+web-sys = { version = "=0.3.106", features = ["Window", "Request", "RequestInit", "AbortSignal", "Response", "Headers", "Event", "EventTarget"] }
 wasm-bindgen = "=0.2.129"
 wasm-bindgen-futures = "=0.4.79"
 js-sys = "=0.3.106"
@@ -60,6 +102,9 @@ tokio = { version = "1", default-features = false, features = ["sync", "time", "
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = { version = "6", default-features = false, features = ["tokio", "service"] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "=0.3.79"

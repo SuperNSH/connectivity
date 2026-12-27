@@ -45,8 +45,9 @@ impl FakeBackend {
                         ip_address: Some("192.168.1.20".to_owned()),
                         subnet: Some("255.255.255.0".to_owned()),
                         ssid: Some("Home".to_owned()),
+                        ..InterfaceInfo::default()
                     }),
-                    is_expensive: false,
+                    ..PlatformSnapshot::default()
                 }),
                 watch_error: None,
                 sink: None,

@@ -1,9 +1,13 @@
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(any(target_os = "android", all(test, not(target_arch = "wasm32"))))]
+mod android_wire;
 #[cfg(target_vendor = "apple")]
 mod apple;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+mod linux_bus;
 #[cfg(any(
     test,
     not(any(
@@ -43,8 +47,13 @@ use web::NativeBackend;
 #[cfg(target_os = "windows")]
 use windows::NativeBackend;
 
+#[cfg(target_os = "android")]
+pub(crate) use android::system_get;
+#[cfg(target_vendor = "apple")]
+pub(crate) use apple::system_proxy;
+
 pub(crate) fn default_backend() -> Arc<dyn Backend> {
-    Arc::new(NativeBackend)
+    Arc::new(NativeBackend::default())
 }
 
 #[cfg(all(

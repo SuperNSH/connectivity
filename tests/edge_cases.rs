@@ -77,6 +77,7 @@ fn wifi(name: &str) -> InterfaceInfo {
         ip_address: None,
         subnet: None,
         ssid: None,
+        ..InterfaceInfo::default()
     }
 }
 
@@ -89,8 +90,10 @@ fn snapshot(types: &[ConnectionType]) -> PlatformSnapshot {
             ip_address: None,
             subnet: None,
             ssid: None,
+            ..InterfaceInfo::default()
         }),
         is_expensive: false,
+        ..PlatformSnapshot::default()
     }
 }
 
@@ -216,6 +219,7 @@ async fn ssid_is_none_without_location_permission() {
         types: vec![ConnectionType::Wifi],
         interface: Some(wifi("wlan0")),
         is_expensive: false,
+        ..PlatformSnapshot::default()
     }));
     let state = Connectivity::with_backend(backend)
         .fetch(None)
@@ -223,6 +227,33 @@ async fn ssid_is_none_without_location_permission() {
         .expect("silence, not an error");
     assert_eq!(state.connection_type, ConnectionType::Wifi);
     assert_eq!(state.details.expect("connected").ssid, None);
+}
+
+#[tokio::test]
+async fn fetch_knows_an_interface_beside_the_primary() {
+    let backend = FakeBackend::new();
+    let mobile = InterfaceInfo {
+        name: "rmnet0".to_owned(),
+        r#type: ConnectionType::Cellular,
+        carrier: Some("Carrier".to_owned()),
+        ..InterfaceInfo::default()
+    };
+    backend.set_snapshot(Ok(PlatformSnapshot {
+        types: vec![ConnectionType::Wifi],
+        interface: Some(wifi("wlan0")),
+        interfaces: vec![wifi("wlan0"), mobile],
+        ..PlatformSnapshot::default()
+    }));
+    let connectivity = Connectivity::with_backend(backend);
+    let state = connectivity.fetch(Some("rmnet0")).await.expect("listed");
+    assert_eq!(state.connection_type, ConnectionType::Cellular);
+    let details = state.details.expect("its details");
+    assert!(details.is_connection_expensive);
+    assert_eq!(details.carrier.as_deref(), Some("Carrier"));
+    assert_eq!(
+        code(connectivity.fetch(Some("eth9")).await),
+        "ERR_CONNECTIVITY_UNKNOWN_INTERFACE"
+    );
 }
 
 #[tokio::test]

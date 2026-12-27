@@ -1,3 +1,5 @@
+#[cfg(not(target_arch = "wasm32"))]
+mod address;
 mod backend;
 mod error;
 mod fake;
@@ -21,8 +23,8 @@ pub use fake::{FakeBackend, FakeProbe};
 pub use native::{NativeConnectivity, NativeInterface, NativeSnapshot};
 pub use probe::{HttpProbe, Probe, classify};
 pub use types::{
-    CellularGeneration, Configuration, ConnectionType, InterfaceInfo, NetworkDetails, NetworkState,
-    PlatformSnapshot, ProbeOutcome, Reachability,
+    CellularGeneration, Configuration, ConnectionType, DEFAULT_REACHABILITY_URL, InterfaceInfo,
+    NetworkDetails, NetworkState, PlatformSnapshot, ProbeOutcome, Reachability,
 };
 
 use types::{listed, state_of};
@@ -132,50 +134,66 @@ impl Connectivity {
         let Some(name) = interface else {
             return Ok(state);
         };
-        match snapshot.interface.as_ref().filter(|i| i.name == name) {
-            Some(found) => Ok(NetworkState {
+        let primary = snapshot.interface.as_ref().filter(|i| i.name == name);
+        if let Some(found) = primary {
+            return Ok(NetworkState {
                 connection_type: found.r#type,
                 ..state
-            }),
-            None => Err(ErrorKind::UnknownInterface.into()),
+            });
         }
+        let found = snapshot
+            .interfaces
+            .iter()
+            .find(|i| i.name == name)
+            .ok_or(ErrorKind::UnknownInterface)?;
+        let alone = PlatformSnapshot {
+            types: vec![found.r#type],
+            interface: Some(found.clone()),
+            is_expensive: found.r#type == ConnectionType::Cellular,
+            ..PlatformSnapshot::default()
+        };
+        Ok(state_of(&alone, Reachability::Unknown, false))
     }
 
     pub async fn refresh(&self) -> Result<NetworkState, ConnectivityError> {
-        let (mut answer, leader) = {
-            let mut shared = self.shared();
-            match &shared.inflight {
-                Some(rx) => (rx.clone(), None),
-                None => {
-                    let (tx, rx) = watch::channel(None);
-                    shared.inflight = Some(rx.clone());
-                    (rx, Some(tx))
-                }
-            }
-        };
-        match leader {
-            Some(tx) => {
-                let clear = ClearInflight(&self.inner);
-                let result = self.guarded(self.cycle()).await;
-                drop(clear);
-                tx.send_replace(Some(result.clone()));
-                result
-            }
-            None => {
-                let wait = async move {
-                    match answer.wait_for(Option::is_some).await {
-                        Ok(value) => value.clone().unwrap_or(Err(ErrorKind::Cancelled.into())),
-                        Err(_) => Err(ErrorKind::Cancelled.into()),
+        self.guarded(async {
+            loop {
+                let (mut answer, leader) = {
+                    let mut shared = self.shared();
+                    match &shared.inflight {
+                        Some(rx) if rx.has_changed().is_ok() => (rx.clone(), None),
+                        _ => {
+                            let (tx, rx) = watch::channel(None);
+                            shared.inflight = Some(rx.clone());
+                            (rx, Some(tx))
+                        }
                     }
                 };
-                self.guarded(wait).await
+                if let Some(tx) = leader {
+                    let clear = ClearInflight(&self.inner);
+                    let result = self.guarded(self.cycle()).await;
+                    drop(clear);
+                    tx.send_replace(Some(result.clone()));
+                    return result;
+                }
+                if let Ok(value) = answer.wait_for(Option::is_some).await {
+                    return value.clone().unwrap_or(Err(ErrorKind::Cancelled.into()));
+                }
             }
-        }
+        })
+        .await
     }
 
     pub async fn state(&self) -> Result<NetworkState, ConnectivityError> {
-        if let Some(current) = self.shared().current.clone() {
-            return Ok(current);
+        {
+            let shared = self.shared();
+            let watched = shared
+                .hub
+                .as_ref()
+                .is_some_and(|hub| hub.watching.load(Ordering::SeqCst));
+            if watched && let Some(current) = &shared.current {
+                return Ok(current.clone());
+            }
         }
         self.fetch(None).await
     }
@@ -276,13 +294,24 @@ impl Connectivity {
         if let Some(hub) = &self.shared().hub {
             return Ok(take(hub));
         }
-        let current = self.state().await?;
+        let fresh = self.fetch(None).await?;
+        let config = self.config();
         let mut shared = self.shared();
         if let Some(hub) = &shared.hub {
             return Ok(take(hub));
         }
         let (sink, events) = mpsc::unbounded_channel();
+        let nudge = sink.clone();
         let watching = self.inner.backend.watch(sink).is_ok();
+        let current = shared.current.clone().unwrap_or(fresh);
+        if watching
+            && config.probe_on_events
+            && current.is_connected
+            && current.is_internet_reachable == Reachability::Unknown
+        {
+            let _ = nudge.send(PlatformEvent);
+        }
+        drop(nudge);
         let types = listed(shared.types.as_deref().unwrap_or_default());
         let hub = Arc::new(Hub {
             states: watch::channel(current).0,
