@@ -55,7 +55,7 @@ impl Drop for Listener {
 }
 
 thread_local! {
-    static WATCHES: RefCell<HashMap<u32, Vec<Listener>>> = const { RefCell::new(HashMap::new()) };
+    static WATCHES: RefCell<HashMap<u32, Vec<Listener>>> = RefCell::new(HashMap::new());
 }
 
 fn not_available() -> ConnectivityError {
