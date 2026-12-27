@@ -10,7 +10,7 @@ test("the screen shows the memory backend's state and stop says so", async () =>
 
 test("useNetInfo follows the state and unsubscribes with its component", async () => {
   const app = await open("./netinfo-app.tsx", { clock: {} });
-  await app.waitFor("text:wifi unknown");
+  await app.waitFor("text:wifi reachable");
   await app.press("id:ethernet");
   await app.waitFor("text:ethernet reachable");
   expect(app.texts()).toContain("watchers 1");

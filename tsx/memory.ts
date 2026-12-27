@@ -63,9 +63,10 @@ export function memoryBackend(): MemoryBackend {
 
 function structuredCopy(snapshot: PlatformSnapshot): PlatformSnapshot {
   return {
+    ...snapshot,
     types: [...snapshot.types],
     interface: snapshot.interface === null ? null : { ...snapshot.interface },
-    isExpensive: snapshot.isExpensive,
+    interfaces: snapshot.interfaces?.map((found) => ({ ...found })),
   };
 }
 

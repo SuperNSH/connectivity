@@ -84,3 +84,38 @@ test("a browser without CORS on the default endpoint still reads online", async 
   expect(await httpProbe(answer)(DEFAULT_URL, 1000)).toBe("reachable");
   expect(await httpProbe(answer)("https://a.test/", 1000)).toBe("unreachable");
 });
+
+function twoInterfaces() {
+  const wifi = { name: "wlan0", type: "wifi" as const, ipAddress: "192.168.1.20", subnet: "255.255.255.0", ssid: "Home" };
+  const mobile = {
+    name: "rmnet0",
+    type: "cellular" as const,
+    ipAddress: "10.0.0.2",
+    subnet: null,
+    ssid: null,
+    strength: 55,
+    cellularGeneration: "5g" as const,
+    carrier: "Carrier",
+  };
+  return { types: ["wifi" as const], interface: wifi, interfaces: [wifi, mobile], isExpensive: false };
+}
+
+test("fetch knows an interface beside the primary", async () => {
+  const { connectivity, backend } = setup();
+  backend.setSnapshot(twoInterfaces());
+  const state = await connectivity.fetch("rmnet0");
+  expect(state.connectionType).toBe("cellular");
+  expect(state.details?.isConnectionExpensive).toBe(true);
+  expect(state.details?.ipAddress).toBe("10.0.0.2");
+  expect(state.details?.strength).toBe(55);
+  expect(state.details?.cellularGeneration).toBe("5g");
+  expect(state.details?.carrier).toBe("Carrier");
+  await expect(connectivity.fetch("eth9")).rejects.toMatchObject({ code: "ERR_CONNECTIVITY_UNKNOWN_INTERFACE" });
+});
+
+test("a captive portal the system reports shows until a probe gets through", async () => {
+  const { connectivity, backend } = setup();
+  backend.setSnapshot({ ...twoInterfaces(), captivePortal: true });
+  expect((await connectivity.fetch()).details?.captivePortal).toBe(true);
+  expect((await connectivity.refresh()).details?.captivePortal).toBe(false);
+});

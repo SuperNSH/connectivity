@@ -69,11 +69,12 @@ export class Connectivity {
       const snapshot = await this.snapshot();
       const state = this.absorb(snapshot, null);
       if (interfaceName === undefined) return state;
-      const found = snapshot.interface;
-      if (found === null || found.name !== interfaceName) {
-        throw new ConnectivityError("ERR_CONNECTIVITY_UNKNOWN_INTERFACE");
-      }
-      return { ...state, connectionType: found.type };
+      const primary = snapshot.interface;
+      if (primary !== null && primary.name === interfaceName) return { ...state, connectionType: primary.type };
+      const found = snapshot.interfaces?.find((candidate) => candidate.name === interfaceName);
+      if (found === undefined) throw new ConnectivityError("ERR_CONNECTIVITY_UNKNOWN_INTERFACE");
+      const alone = { types: [found.type], interface: found, isExpensive: found.type === "cellular" };
+      return stateOf(alone, "unknown", false);
     });
   }
 
@@ -92,7 +93,7 @@ export class Connectivity {
 
   state(): Promise<NetworkState> {
     const current = this.current;
-    if (current !== null) return Promise.resolve(current);
+    if (this.watching && current !== null) return Promise.resolve(current);
     return this.fetch();
   }
 
@@ -232,8 +233,15 @@ export class Connectivity {
   private startWatch(generation: number): void {
     this.backend.watch(() => this.onEvent(generation)).then(
       () => {
-        if (generation === this.generation) this.watching = true;
-        else this.backend.stopWatching();
+        if (generation !== this.generation) {
+          this.backend.stopWatching();
+          return;
+        }
+        this.watching = true;
+        const current = this.current;
+        if (this.config.probeOnEvents && current?.isConnected && current.isInternetReachable === "unknown") {
+          this.onEvent(generation);
+        }
       },
       () => {},
     );
