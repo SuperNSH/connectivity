@@ -1,0 +1,106 @@
+{
+  "$schema": "https://supernsh.dev/schemas/site-docs.v1.json",
+  "slug": "connectivity",
+  "name": "nsh-connectivity",
+  "shortName": "Connectivity",
+  "tagline": "Network type, changes and internet reachability for Native Shell Rust and TSX apps.",
+  "surface": "Rust + TSX",
+  "install": {
+    "tsx": "nsh add nsh-connectivity",
+    "rust": "cargo add nsh-connectivity"
+  },
+  "targets": [
+    "macOS",
+    "iOS",
+    "Android",
+    "Windows",
+    "Linux",
+    "Web"
+  ],
+  "features": [
+    {
+      "title": "Real reachability check",
+      "body": "An HTTP request must answer 204 before the internet counts as reachable."
+    },
+    {
+      "title": "Captive portal flag",
+      "body": "Any other HTTP status is reported as a captive portal."
+    },
+    {
+      "title": "Change events",
+      "body": "Listeners and subscriptions update on Apple, Windows, Linux and web. Android reads on demand."
+    },
+    {
+      "title": "Reactive TSX accessor",
+      "body": "useNetInfo gives a screen the current network state."
+    },
+    {
+      "title": "Test backends",
+      "body": "Memory and fake backends and probes run without a network."
+    }
+  ],
+  "examples": [
+    {
+      "label": "TSX",
+      "file": "snippets/hero.tsx",
+      "displayFile": "src/screens/network.tsx",
+      "lang": "typescript"
+    },
+    {
+      "label": "Rust",
+      "file": "snippets/hero.rs",
+      "displayFile": "src/data/network.rs",
+      "lang": "rust"
+    }
+  ],
+  "groups": [
+    {
+      "label": "Getting Started",
+      "tab": "get-started",
+      "items": [
+        {
+          "slug": "overview",
+          "file": "overview.md",
+          "title": "Overview & Installation",
+          "lang": "both"
+        }
+      ]
+    },
+    {
+      "label": "Guides",
+      "tab": "guides",
+      "items": [
+        {
+          "slug": "guides/watch-network",
+          "file": "guides/watch-network.md",
+          "title": "Watch the Network",
+          "lang": "both"
+        }
+      ]
+    },
+    {
+      "label": "Examples",
+      "tab": "examples",
+      "items": [
+        {
+          "slug": "examples/basic",
+          "file": "examples/basic.md",
+          "title": "Network Status Screen",
+          "lang": "tsx"
+        }
+      ]
+    },
+    {
+      "label": "API Reference",
+      "tab": "api",
+      "items": [
+        {
+          "slug": "api/rust-and-tsx",
+          "file": "api/rust-and-tsx.md",
+          "title": "Rust & TSX API",
+          "lang": "both"
+        }
+      ]
+    }
+  ]
+}
