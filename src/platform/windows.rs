@@ -518,7 +518,7 @@ fn read() -> Result<PlatformSnapshot, windows::core::Error> {
 
     let mut snapshot = PlatformSnapshot {
         types,
-        interface: None,
+        interface: primary,
         interfaces,
         is_expensive: false,
         captive_portal: false,
@@ -530,7 +530,6 @@ fn read() -> Result<PlatformSnapshot, windows::core::Error> {
         snapshot.is_expensive = metered || cost.Roaming()?;
         snapshot.captive_portal = internet.GetNetworkConnectivityLevel()?
             == NetworkConnectivityLevel::ConstrainedInternetAccess;
-        snapshot.interface = primary;
     }
     Ok(snapshot)
 }
