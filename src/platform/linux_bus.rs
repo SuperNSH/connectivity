@@ -213,7 +213,7 @@ mod tests {
     };
 
     use futures_util::StreamExt;
-    use zbus::{conn::Builder, fdo, interface, zvariant::Value};
+    use zbus::{Variant, conn::Builder, fdo, interface};
 
     use super::*;
 
@@ -458,7 +458,7 @@ mod tests {
             "/org/freedesktop/NetworkManager/Devices/1",
             NM_PATH,
         ] {
-            let changed = (NM, HashMap::<&str, Value>::new(), Vec::<&str>::new());
+            let changed = (NM, HashMap::<&str, Variant>::new(), Vec::<&str>::new());
             service
                 .emit_signal(
                     None::<&str>,
