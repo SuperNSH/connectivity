@@ -137,7 +137,7 @@ pub(crate) fn snapshot(fields: &[String]) -> Option<PlatformSnapshot> {
     };
     let mut primary = None;
     let mut interfaces = Vec::new();
-    for record in records.chunks_exact(RECORD) {
+    for record in records.as_chunks::<RECORD>().0 {
         let found = interface(record)?;
         if record.get(2).is_some_and(|flag| flag == "1") {
             primary = Some(found.clone());

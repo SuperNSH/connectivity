@@ -251,6 +251,7 @@ fn hardware_and_medium(index: u32) -> (bool, bool) {
     )
 }
 
+type Symbol = unsafe extern "system" fn() -> isize;
 type Open = unsafe extern "system" fn(u32, *const c_void, *mut u32, *mut HANDLE) -> u32;
 type Close = unsafe extern "system" fn(HANDLE, *const c_void) -> u32;
 type Query = unsafe extern "system" fn(
@@ -293,20 +294,26 @@ fn wlan_api() -> Option<WlanApi> {
         // SAFETY: each symbol is transmuted to its signature in wlanapi.h.
         unsafe {
             Some(WlanApi {
-                open: std::mem::transmute::<_, Open>(GetProcAddress(module, s!("WlanOpenHandle"))?),
-                close: std::mem::transmute::<_, Close>(GetProcAddress(
+                open: std::mem::transmute::<Symbol, Open>(GetProcAddress(
+                    module,
+                    s!("WlanOpenHandle"),
+                )?),
+                close: std::mem::transmute::<Symbol, Close>(GetProcAddress(
                     module,
                     s!("WlanCloseHandle"),
                 )?),
-                query: std::mem::transmute::<_, Query>(GetProcAddress(
+                query: std::mem::transmute::<Symbol, Query>(GetProcAddress(
                     module,
                     s!("WlanQueryInterface"),
                 )?),
-                bss_list: std::mem::transmute::<_, BssList>(GetProcAddress(
+                bss_list: std::mem::transmute::<Symbol, BssList>(GetProcAddress(
                     module,
                     s!("WlanGetNetworkBssList"),
                 )?),
-                free: std::mem::transmute::<_, Free>(GetProcAddress(module, s!("WlanFreeMemory"))?),
+                free: std::mem::transmute::<Symbol, Free>(GetProcAddress(
+                    module,
+                    s!("WlanFreeMemory"),
+                )?),
             })
         }
     })
