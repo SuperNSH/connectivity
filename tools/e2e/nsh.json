@@ -1,0 +1,14 @@
+{
+  "name": "Connectivity e2e",
+  "id": "dev.supernsh.connectivity.e2e",
+  "version": "0.1.0",
+  "build": 1,
+  "entry": "App.tsx",
+  "capabilities": {},
+  "dependencies": {
+    "nsh-connectivity": { "path": "../.." }
+  },
+  "android": {
+    "permissions": ["android.permission.ACCESS_FINE_LOCATION"]
+  }
+}

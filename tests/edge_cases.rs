@@ -1,3 +1,5 @@
+#![cfg(not(target_arch = "wasm32"))]
+
 use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},
@@ -7,8 +9,8 @@ use std::{
 };
 
 use nsh_connectivity::{
-    Configuration, ConnectionType, Connectivity, ConnectivityError, ErrorKind, FakeBackend,
-    FakeProbe, InterfaceInfo, PlatformSnapshot, ProbeOutcome, Reachability,
+    BackendFuture, Configuration, ConnectionType, Connectivity, ConnectivityError, ErrorKind,
+    FakeBackend, FakeProbe, InterfaceInfo, PlatformSnapshot, Probe, ProbeOutcome, Reachability,
 };
 
 const DEBOUNCE: Duration = Duration::from_millis(500);
@@ -591,4 +593,64 @@ async fn backend_error_propagates_status() {
         .expect_err("backend");
     assert_eq!(error.code(), "ERR_CONNECTIVITY_BACKEND");
     assert_eq!(error.status(), Some(hresult));
+}
+
+struct SlowProbe;
+
+impl Probe for SlowProbe {
+    fn probe(&self, _url: &str, _timeout: Duration) -> BackendFuture<'_, ProbeOutcome> {
+        Box::pin(async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            ProbeOutcome::Reachable
+        })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dropped_first_refresh_leaves_the_others_running() {
+    let connectivity = Connectivity::with_backend(FakeBackend::new()).with_probe(SlowProbe);
+    let mut first = Box::pin(connectivity.refresh());
+    let wait = Duration::from_millis(10);
+    assert!(tokio::time::timeout(wait, &mut first).await.is_err());
+    let second = connectivity.refresh();
+    tokio::pin!(second);
+    assert!(tokio::time::timeout(wait, &mut second).await.is_err());
+    drop(first);
+    let state = second.await.expect("the second caller did not cancel");
+    assert_eq!(state.is_internet_reachable, Reachability::Reachable);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_subscription_reads_the_network_again() {
+    let probe = FakeProbe::answering(ProbeOutcome::Reachable);
+    let (connectivity, backend) = faked(&probe);
+    drop(connectivity.subscribe().await.expect("first"));
+    tokio::time::sleep(DEBOUNCE * 4).await;
+    assert_eq!(backend.stopped(), 1);
+
+    backend.set_snapshot(Ok(snapshot(&[ConnectionType::Ethernet])));
+    let states = connectivity.subscribe().await.expect("second");
+    assert_eq!(states.borrow().connection_type, ConnectionType::Ethernet);
+}
+
+#[tokio::test]
+async fn state_reads_again_while_nothing_watches() {
+    let (connectivity, backend) = faked(&FakeProbe::answering(ProbeOutcome::Reachable));
+    connectivity.state().await.expect("first");
+    backend.set_snapshot(Ok(snapshot(&[ConnectionType::Cellular])));
+    let state = connectivity.state().await.expect("second");
+    assert_eq!(state.connection_type, ConnectionType::Cellular);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_listener_learns_reachability_without_a_platform_event() {
+    let probe = FakeProbe::answering(ProbeOutcome::Reachable);
+    let (connectivity, _backend) = faked(&probe);
+    let states = connectivity.subscribe().await.expect("subscribe");
+    tokio::time::sleep(DEBOUNCE * 4).await;
+    assert_eq!(
+        states.borrow().is_internet_reachable,
+        Reachability::Reachable
+    );
+    assert_eq!(probe.probes(), 1);
 }

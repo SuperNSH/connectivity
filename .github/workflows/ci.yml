@@ -45,7 +45,7 @@ jobs:
   rust:
     name: rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -59,7 +59,7 @@ jobs:
           targets: ${{ runner.os == 'macOS' && 'aarch64-apple-ios,aarch64-apple-ios-sim' || '' }}
       - name: Install Linux packages
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y $LINUX_PACKAGES
+        run: sudo apt-get update && sudo apt-get install -y $LINUX_PACKAGES xvfb
       # why: kache saves even when a job fails, and GitHub never replaces a saved cache, so it starts after installs.
       - uses: kunobi-ninja/kache-action@061011817fd04b0e460f79d6bb3c115b1fc8f029
         with:
@@ -74,6 +74,47 @@ jobs:
       - run: cargo clippy -p nsh-connectivity --all-targets --all-features -- -D warnings
       - name: Test
         run: cargo test -p nsh-connectivity --all-features --no-fail-fast
+      - name: Name the interface of the default route
+        if: runner.os == 'Linux'
+        run: echo "CONNECTIVITY_IFACE=$(ip route show default | awk '{print $5; exit}')" >> "$GITHUB_ENV"
+      - name: Name the interface of the default route
+        if: runner.os == 'macOS'
+        run: echo "CONNECTIVITY_IFACE=$(route -n get default | awk '/interface:/{print $2}')" >> "$GITHUB_ENV"
+      - name: Name the interface of the default route
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $route = Get-NetRoute -DestinationPrefix 0.0.0.0/0 | Sort-Object RouteMetric | Select-Object -First 1
+          "CONNECTIVITY_IFACE=$($route.InterfaceAlias)" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Read the runner's real network
+        if: ${{ !cancelled() }}
+        run: cargo test -p nsh-connectivity --test live -- --ignored
+      - name: Test against real links in a network namespace
+        if: runner.os == 'Linux' && !cancelled()
+        run: tools/linux-netns.sh
+      - name: Test on an iOS simulator
+        if: runner.os == 'macOS' && !cancelled()
+        run: tools/ios-sim.sh
+      - name: Install NSH
+        if: runner.os != 'Windows' && !cancelled()
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install NSH
+        if: runner.os == 'Windows' && !cancelled()
+        shell: pwsh
+        run: |
+          irm https://nsh.dev/install.ps1 | iex
+          "$env:LOCALAPPDATA\nsh\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+      - name: The TSX API on the desktop app's real backend
+        if: ${{ !cancelled() }}
+        working-directory: tools/e2e
+        run: nsh test --target ${{ runner.os == 'macOS' && 'macos' || runner.os == 'Windows' && 'windows' || 'linux' }} --headless
+      - name: The TSX API on an iOS simulator
+        if: runner.os == 'macOS' && !cancelled()
+        working-directory: tools/e2e
+        run: nsh test --target ios
       - name: The Rust example, checked and tested
         working-directory: examples/rust-app
         run: |
@@ -82,7 +123,7 @@ jobs:
       # why: free Macs are scarce, so iOS shares this job instead of waiting for two more.
       - name: Check for iOS
         if: runner.os == 'macOS'
-        run: cargo clippy -p nsh-connectivity --target aarch64-apple-ios --target aarch64-apple-ios-sim --all-features -- -D warnings
+        run: cargo clippy -p nsh-connectivity --target aarch64-apple-ios --target aarch64-apple-ios-sim --all-targets --all-features -- -D warnings
 
   package:
     runs-on: ubuntu-latest
@@ -142,7 +183,80 @@ jobs:
           echo "CC_aarch64_linux_android=$bin/aarch64-linux-android24-clang" >> "$GITHUB_ENV"
           echo "AR_aarch64_linux_android=$bin/llvm-ar" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$bin/aarch64-linux-android24-clang" >> "$GITHUB_ENV"
-      - run: cargo clippy -p nsh-connectivity --target ${{ matrix.target }} --all-features -- -D warnings
+      - run: cargo clippy -p nsh-connectivity --target ${{ matrix.target }} --all-targets --all-features -- -D warnings
+
+  android-emulator:
+    name: emulator (API ${{ matrix.api }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [30, 35]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: stable
+          targets: x86_64-linux-android
+      - name: Install NSH
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - uses: kunobi-ninja/kache-action@061011817fd04b0e460f79d6bb3c115b1fc8f029
+        with:
+          version: v2.5.1
+          cache-dir: ${{ runner.temp }}/kache
+          manifest-key: emulator
+          cache-key-prefix: kache-emulator
+          max-size: 2GiB
+          save-cache: ${{ github.ref == 'refs/heads/master' }}
+          pr-comment: false
+      - name: Package the test app
+        working-directory: tools/e2e
+        run: nsh package App.tsx --target android --abi x86_64 --app-version 0.1.0 --build 1 --out "$RUNNER_TEMP/apk"
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: tools/android-e2e.sh "$(ls "$RUNNER_TEMP"/apk/*.apk)"
+
+  web:
+    name: test (browser)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+      - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2
+        with:
+          tool: wasm-bindgen@0.2.129
+      - uses: kunobi-ninja/kache-action@061011817fd04b0e460f79d6bb3c115b1fc8f029
+        with:
+          version: v2.5.1
+          cache-dir: ${{ runner.temp }}/kache
+          manifest-key: web-test
+          cache-key-prefix: kache-web-test
+          max-size: 2GiB
+          save-cache: ${{ github.ref == 'refs/heads/master' }}
+          pr-comment: false
+      - name: Test in headless Chrome
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+        run: |
+          python3 -I tools/web-server.py &
+          CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver" cargo test -p nsh-connectivity --target wasm32-unknown-unknown --lib --test web
 
   typescript:
     runs-on: ubuntu-latest
@@ -280,7 +394,7 @@ jobs:
 
   publish:
     name: publish the latest build
-    needs: [format, rust, package, cross-check, typescript, demo]
+    needs: [format, rust, package, cross-check, typescript, android-emulator, web, demo]
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -336,7 +450,7 @@ jobs:
 
   pages:
     name: deploy the web demo to Pages
-    needs: [format, rust, package, cross-check, typescript, demo]
+    needs: [format, rust, package, cross-check, typescript, android-emulator, web, demo]
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 15

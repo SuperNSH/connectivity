@@ -46,3 +46,32 @@ use windows::NativeBackend;
 pub(crate) fn default_backend() -> Arc<dyn Backend> {
     Arc::new(NativeBackend)
 }
+
+#[cfg(all(
+    test,
+    any(target_vendor = "apple", target_os = "linux", target_os = "windows")
+))]
+mod tests {
+    use std::time::Duration;
+    use tokio::sync::mpsc::{error::TryRecvError, unbounded_channel};
+
+    #[tokio::test]
+    async fn a_second_watcher_leaves_the_first_one_open() {
+        let first = super::default_backend();
+        let second = super::default_backend();
+        let (sink, mut events) = unbounded_channel();
+        first.watch(sink).expect("first watch");
+        let (other, _other_events) = unbounded_channel();
+        second.watch(other).expect("second watch");
+        second.stop_watching();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let left = loop {
+            match events.try_recv() {
+                Ok(_) => continue,
+                Err(error) => break error,
+            }
+        };
+        assert_eq!(left, TryRecvError::Empty, "the first watch was closed");
+        first.stop_watching();
+    }
+}
