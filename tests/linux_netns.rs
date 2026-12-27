@@ -1,6 +1,9 @@
 #![cfg(target_os = "linux")]
 
-use std::{process::Command, time::Duration};
+use std::{
+    process::Command,
+    time::{Duration, Instant},
+};
 
 use nsh_connectivity::{
     Configuration, ConnectionType, Connectivity, FakeProbe, NetworkState, ProbeOutcome,
@@ -114,11 +117,15 @@ async fn fetch_finds_an_interface_beside_the_primary() {
     clean();
     container_bridge();
     uplink();
-    settle().await;
-    let state = handle()
-        .fetch(Some("docker0"))
-        .await
-        .expect("docker0 exists");
+    let connectivity = handle();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let state = loop {
+        match connectivity.fetch(Some("docker0")).await {
+            Ok(state) => break state,
+            Err(error) => assert!(Instant::now() < deadline, "docker0 exists: {error:?}"),
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
     assert_eq!(
         state.details.expect("its details").ip_address.as_deref(),
         Some("172.17.0.1")
