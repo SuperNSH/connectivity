@@ -29,16 +29,20 @@ async fn connect() -> Option<Connection> {
 }
 
 pub(super) async fn changes() -> Option<MessageStream> {
-    let connection = connect().await?;
+    subscribe(&connect().await?).await
+}
+
+async fn subscribe(connection: &Connection) -> Option<MessageStream> {
     let rule = MatchRule::builder()
         .msg_type(Type::Signal)
         .sender(NM)
         .interface("org.freedesktop.DBus.Properties")
         .member("PropertiesChanged")
+        .path(NM_PATH)
         .build()
         .ok()?;
-    let subscribe = MessageStream::for_match_rule(rule, &connection, None);
-    tokio::time::timeout(DEADLINE, subscribe).await.ok()?.ok()
+    let stream = MessageStream::for_match_rule(rule, connection, None);
+    tokio::time::timeout(DEADLINE, stream).await.ok()?.ok()
 }
 
 pub(super) async fn enrich(snapshot: &mut PlatformSnapshot) {
@@ -203,11 +207,13 @@ async fn describe(connection: &Connection, snapshot: &mut PlatformSnapshot) {
 #[cfg(test)]
 mod tests {
     use std::{
+        collections::HashMap,
         io::{BufRead, BufReader},
         process::{Child, Command, Stdio},
     };
 
-    use zbus::{conn::Builder, fdo, interface};
+    use futures_util::StreamExt;
+    use zbus::{conn::Builder, fdo, interface, zvariant::Value};
 
     use super::*;
 
@@ -430,6 +436,49 @@ mod tests {
         assert_eq!(
             snapshot.interfaces[3],
             named("docker0", ConnectionType::Ethernet)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_signal_from_another_object_is_no_event() {
+        let (_bus, address) = bus();
+        let service = Builder::address(address.as_str())
+            .name(NM)
+            .build()
+            .await
+            .expect("the mock service starts");
+        let client = Builder::address(address.as_str())
+            .build()
+            .await
+            .expect("client");
+        let mut signals = subscribe(&client).await.expect("subscribe");
+
+        for path in [
+            POINT_PATH,
+            "/org/freedesktop/NetworkManager/Devices/1",
+            NM_PATH,
+        ] {
+            let changed = (NM, HashMap::<&str, Value>::new(), Vec::<&str>::new());
+            service
+                .emit_signal(
+                    None::<&str>,
+                    path,
+                    "org.freedesktop.DBus.Properties",
+                    "PropertiesChanged",
+                    &changed,
+                )
+                .await
+                .expect("emit");
+        }
+
+        let first = tokio::time::timeout(DEADLINE, signals.next())
+            .await
+            .expect("the manager's signal arrives")
+            .expect("the stream is open")
+            .expect("a message");
+        assert_eq!(
+            first.header().path().map(|path| path.as_str()),
+            Some(NM_PATH)
         );
     }
 
