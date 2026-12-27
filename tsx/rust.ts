@@ -1,4 +1,4 @@
-import { NativeConnectivity, type NativeInterface } from "nsh-connectivity/native";
+import { NativeConnectivity } from "nsh-connectivity/native";
 import type { ConnectivityBackend } from "./backend";
 import { asConnectivityError } from "./errors";
 import type { CellularGeneration, ConnectionType, InterfaceInfo, PlatformEvent, PlatformSnapshot } from "./types";
@@ -6,6 +6,8 @@ import type { CellularGeneration, ConnectionType, InterfaceInfo, PlatformEvent, 
 export function rustBackend(): ConnectivityBackend {
   return new RustBackend();
 }
+
+type NativeInterface = NonNullable<Awaited<ReturnType<NativeConnectivity["snapshot"]>>["interface"]>;
 
 function toInterface(raw: NativeInterface): InterfaceInfo {
   return {
