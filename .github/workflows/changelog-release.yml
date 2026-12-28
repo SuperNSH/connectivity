@@ -18,7 +18,7 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 350
     outputs:
       tag: ${{ steps.plan.outputs.tag }}
       should_publish: ${{ steps.plan.outputs.should_publish }}
@@ -56,7 +56,7 @@ jobs:
 
       - name: Wait for CI to pass on this commit
         if: steps.plan.outputs.tagged == 'false'
-        timeout-minutes: 150
+        timeout-minutes: 320
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
