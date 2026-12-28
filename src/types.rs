@@ -93,6 +93,12 @@ pub struct InterfaceInfo {
     pub ip_address: Option<String>,
     pub subnet: Option<String>,
     pub ssid: Option<String>,
+    pub bssid: Option<String>,
+    pub strength: Option<u8>,
+    pub frequency_mhz: Option<u32>,
+    pub link_speed_mbps: Option<u32>,
+    pub cellular_generation: Option<CellularGeneration>,
+    pub carrier: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -133,8 +139,14 @@ impl NetworkState {
 pub struct PlatformSnapshot {
     pub types: Vec<ConnectionType>,
     pub interface: Option<InterfaceInfo>,
+    pub interfaces: Vec<InterfaceInfo>,
     pub is_expensive: bool,
+    pub captive_portal: bool,
 }
+
+pub const DEFAULT_REACHABILITY_URL: &str = "https://connectivitycheck.gstatic.com/generate_204";
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const DEFAULT_PORTAL_URL: &str = "http://connectivitycheck.gstatic.com/generate_204";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Configuration {
@@ -147,7 +159,7 @@ pub struct Configuration {
 impl Default for Configuration {
     fn default() -> Self {
         Configuration {
-            reachability_url: "https://connectivitycheck.gstatic.com/generate_204".to_owned(),
+            reachability_url: DEFAULT_REACHABILITY_URL.to_owned(),
             reachability_timeout: Duration::from_secs(10),
             debounce: Duration::from_millis(500),
             probe_on_events: true,
@@ -171,18 +183,24 @@ pub(crate) fn state_of(
     let Some(&connection_type) = snapshot.types.first() else {
         return NetworkState::disconnected();
     };
-    let interface = snapshot.interface.as_ref();
+    let found = snapshot.interface.clone().unwrap_or_default();
     NetworkState {
         connection_type,
         is_connected: true,
         is_internet_reachable: reachability,
         details: Some(NetworkDetails {
             is_connection_expensive: snapshot.is_expensive,
-            captive_portal,
-            ssid: interface.and_then(|i| i.ssid.clone()),
-            ip_address: interface.and_then(|i| i.ip_address.clone()),
-            subnet: interface.and_then(|i| i.subnet.clone()),
-            ..NetworkDetails::default()
+            captive_portal: captive_portal
+                || (snapshot.captive_portal && reachability != Reachability::Reachable),
+            ssid: found.ssid,
+            bssid: found.bssid,
+            strength: found.strength,
+            ip_address: found.ip_address,
+            subnet: found.subnet,
+            frequency_mhz: found.frequency_mhz,
+            link_speed_mbps: found.link_speed_mbps,
+            cellular_generation: found.cellular_generation,
+            carrier: found.carrier,
         }),
     }
 }
@@ -210,6 +228,53 @@ mod tests {
         assert_eq!(config.reachability_timeout, Duration::from_secs(10));
         assert_eq!(config.debounce, Duration::from_millis(500));
         assert!(config.probe_on_events);
+    }
+
+    #[test]
+    fn an_os_captive_flag_shows_until_a_probe_gets_through() {
+        let snapshot = PlatformSnapshot {
+            types: vec![ConnectionType::Wifi],
+            captive_portal: true,
+            ..PlatformSnapshot::default()
+        };
+        let flag = |reach| {
+            state_of(&snapshot, reach, false)
+                .details
+                .expect("connected")
+                .captive_portal
+        };
+        assert!(flag(Reachability::Unknown));
+        assert!(flag(Reachability::Unreachable));
+        assert!(!flag(Reachability::Reachable));
+    }
+
+    #[test]
+    fn every_interface_detail_reaches_the_state() {
+        let snapshot = PlatformSnapshot {
+            types: vec![ConnectionType::Cellular],
+            interface: Some(InterfaceInfo {
+                bssid: Some("00:11:22:33:44:55".to_owned()),
+                strength: Some(80),
+                frequency_mhz: Some(5180),
+                link_speed_mbps: Some(866),
+                cellular_generation: Some(CellularGeneration::Generation5),
+                carrier: Some("Carrier".to_owned()),
+                ..InterfaceInfo::default()
+            }),
+            ..PlatformSnapshot::default()
+        };
+        let details = state_of(&snapshot, Reachability::Unknown, false)
+            .details
+            .expect("connected");
+        assert_eq!(details.bssid.as_deref(), Some("00:11:22:33:44:55"));
+        assert_eq!(details.strength, Some(80));
+        assert_eq!(details.frequency_mhz, Some(5180));
+        assert_eq!(details.link_speed_mbps, Some(866));
+        assert_eq!(
+            details.cellular_generation,
+            Some(CellularGeneration::Generation5)
+        );
+        assert_eq!(details.carrier.as_deref(), Some("Carrier"));
     }
 
     #[test]

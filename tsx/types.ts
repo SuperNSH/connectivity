@@ -22,6 +22,12 @@ export interface InterfaceInfo {
   ipAddress: string | null;
   subnet: string | null;
   ssid: string | null;
+  bssid?: string | null;
+  strength?: number | null;
+  frequencyMhz?: number | null;
+  linkSpeedMbps?: number | null;
+  cellularGeneration?: CellularGeneration | null;
+  carrier?: string | null;
 }
 
 export interface NetworkDetails {
@@ -48,7 +54,9 @@ export interface NetworkState {
 export interface PlatformSnapshot {
   types: ConnectionType[];
   interface: InterfaceInfo | null;
+  interfaces?: InterfaceInfo[];
   isExpensive: boolean;
+  captivePortal?: boolean;
 }
 
 export type PlatformEvent = Record<string, never>;
@@ -90,16 +98,16 @@ export function stateOf(snapshot: PlatformSnapshot, reach: Reachability, captive
     isInternetReachable: reach,
     details: {
       isConnectionExpensive: snapshot.isExpensive,
-      captivePortal,
+      captivePortal: captivePortal || (snapshot.captivePortal === true && reach !== "reachable"),
       ssid: iface?.ssid ?? null,
-      bssid: null,
-      strength: null,
+      bssid: iface?.bssid ?? null,
+      strength: iface?.strength ?? null,
       ipAddress: iface?.ipAddress ?? null,
       subnet: iface?.subnet ?? null,
-      frequencyMhz: null,
-      linkSpeedMbps: null,
-      cellularGeneration: null,
-      carrier: null,
+      frequencyMhz: iface?.frequencyMhz ?? null,
+      linkSpeedMbps: iface?.linkSpeedMbps ?? null,
+      cellularGeneration: iface?.cellularGeneration ?? null,
+      carrier: iface?.carrier ?? null,
     },
   };
 }

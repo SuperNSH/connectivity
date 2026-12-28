@@ -5,6 +5,7 @@ node_modules/
 *.log
 examples/*/Cargo.lock
 examples/*/nsh.lock
+tools/e2e/nsh.lock
 .DS_Store
 .zcode/
 .agents/

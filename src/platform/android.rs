@@ -1,61 +1,61 @@
 use std::{
-    ffi::{c_char, c_int, c_void},
-    mem::transmute,
-    panic::{AssertUnwindSafe, catch_unwind},
-    ptr::null_mut,
-    sync::{Mutex, PoisonError},
+    collections::HashMap,
+    ffi::c_void,
+    panic::catch_unwind,
+    sync::{
+        LazyLock, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicI64, Ordering},
+    },
+    time::Duration,
 };
 
 use jni::{
-    JNIEnv, JavaVM,
-    objects::{JObject, JString, JValue},
-    sys::{self, jint, jsize},
+    JNIEnv, JavaVM, NativeMethod,
+    objects::{GlobalRef, JClass, JObject, JObjectArray, JString, JValue},
+    sys::{jint, jlong},
 };
 use tokio::sync::mpsc::UnboundedSender;
 
+use super::android_wire;
 use crate::{
     backend::{Backend, BackendFuture, PlatformEvent},
     error::{ConnectivityError, ErrorKind},
-    types::{ConnectionType, InterfaceInfo, PlatformSnapshot},
+    types::PlatformSnapshot,
 };
 
-pub(crate) struct NativeBackend;
+const BRIDGE: &str = "dev.supernsh.nsh.ConnectivityBridge";
+const WATCH: &str = "(Landroid/content/Context;J)Ldev/supernsh/nsh/ConnectivityBridge;";
 
-const TRANSPORT_CELLULAR: jint = 0;
-const TRANSPORT_WIFI: jint = 1;
-const TRANSPORT_BLUETOOTH: jint = 2;
-const TRANSPORT_ETHERNET: jint = 3;
-const TRANSPORT_VPN: jint = 4;
-const TRANSPORT_WIFI_AWARE: jint = 5;
-const TRANSPORT_LOWPAN: jint = 6;
-const TRANSPORT_USB: jint = 8;
-const TRANSPORT_THREAD: jint = 9;
-const TRANSPORT_SATELLITE: jint = 10;
-const NET_CAPABILITY_NOT_METERED: jint = 11;
+static CLASS: Mutex<Option<GlobalRef>> = Mutex::new(None);
+static SINKS: LazyLock<Mutex<HashMap<i64, UnboundedSender<PlatformEvent>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+static NEXT: AtomicI64 = AtomicI64::new(1);
 
-const TRANSPORTS: [(jint, ConnectionType); 10] = [
-    (TRANSPORT_ETHERNET, ConnectionType::Ethernet),
-    (TRANSPORT_WIFI, ConnectionType::Wifi),
-    (TRANSPORT_CELLULAR, ConnectionType::Cellular),
-    (TRANSPORT_SATELLITE, ConnectionType::Satellite),
-    (TRANSPORT_BLUETOOTH, ConnectionType::Bluetooth),
-    (TRANSPORT_USB, ConnectionType::Ethernet),
-    (TRANSPORT_WIFI_AWARE, ConnectionType::Other),
-    (TRANSPORT_LOWPAN, ConnectionType::Other),
-    (TRANSPORT_THREAD, ConnectionType::Other),
-    (TRANSPORT_VPN, ConnectionType::Vpn),
-];
-
-type GetCreatedVms = unsafe extern "C" fn(*mut *mut sys::JavaVM, jsize, *mut jsize) -> jint;
-
-unsafe extern "C" {
-    fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
-    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+#[derive(Default)]
+pub(crate) struct NativeBackend {
+    watch: Mutex<Option<Watch>>,
 }
 
-const RTLD_NOW: c_int = 2;
+struct Watch {
+    token: i64,
+    bridge: GlobalRef,
+}
 
-static CONTEXT: Mutex<bool> = Mutex::new(false);
+impl Drop for Watch {
+    fn drop(&mut self) {
+        sinks().remove(&self.token);
+        let bridge = &self.bridge;
+        let _ = with_java(|env, application, _| {
+            env.call_method(
+                bridge.as_obj(),
+                "close",
+                "(Landroid/content/Context;)V",
+                &[JValue::Object(application)],
+            )?;
+            Ok(())
+        });
+    }
+}
 
 impl From<jni::errors::Error> for ConnectivityError {
     fn from(_: jni::errors::Error) -> Self {
@@ -63,202 +63,138 @@ impl From<jni::errors::Error> for ConnectivityError {
     }
 }
 
-fn types_from(has_transport: impl Fn(jint) -> bool) -> Vec<ConnectionType> {
-    let mut types = Vec::new();
-    for (transport, connection) in TRANSPORTS {
-        if has_transport(transport) && !types.contains(&connection) {
-            types.push(connection);
-        }
-    }
-    types
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn find_vm() -> Result<*mut sys::JavaVM, ConnectivityError> {
-    // SAFETY: valid C strings; the symbol is called with the JNI specification's signature.
-    unsafe {
-        let library = dlopen(c"libnativehelper.so".as_ptr(), RTLD_NOW);
-        if library.is_null() {
-            return Err(ErrorKind::NotAvailable.into());
-        }
-        let symbol = dlsym(library, c"JNI_GetCreatedJavaVMs".as_ptr());
-        if symbol.is_null() {
-            return Err(ErrorKind::NotAvailable.into());
-        }
-        let get_created_vms = transmute::<*mut c_void, GetCreatedVms>(symbol);
-        let mut vm: *mut sys::JavaVM = null_mut();
-        let mut count: jsize = 0;
-        if get_created_vms(&mut vm, 1, &mut count) != 0 || count < 1 || vm.is_null() {
-            return Err(ErrorKind::NotAvailable.into());
-        }
-        Ok(vm)
+fn sinks() -> MutexGuard<'static, HashMap<i64, UnboundedSender<PlatformEvent>>> {
+    lock(&SINKS)
+}
+
+extern "system" fn on_change(_env: JNIEnv<'_>, _class: JClass<'_>, token: jlong) {
+    if let Some(sink) = sinks().get(&token) {
+        let _ = sink.send(PlatformEvent);
     }
 }
 
-fn ensure_context() -> Result<(), ConnectivityError> {
-    let mut ready = CONTEXT.lock().unwrap_or_else(PoisonError::into_inner);
-    if *ready {
-        return Ok(());
+fn bridge(
+    env: &mut JNIEnv<'_>,
+    application: &JObject<'_>,
+) -> Result<GlobalRef, jni::errors::Error> {
+    let mut ready = lock(&CLASS);
+    if let Some(class) = ready.as_ref() {
+        return Ok(class.clone());
     }
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
-    let probe = catch_unwind(AssertUnwindSafe(ndk_context::android_context));
-    std::panic::set_hook(previous);
-    if probe.is_ok() {
-        *ready = true;
-        return Ok(());
-    }
-    let vm = find_vm()?;
-    // SAFETY: the pointer is the runtime's own VM, alive for the process.
-    let java_vm = unsafe { JavaVM::from_raw(vm) }?;
-    let mut env = java_vm.attach_current_thread()?;
-    let application = env
-        .call_static_method(
-            "android/app/ActivityThread",
-            "currentApplication",
-            "()Landroid/app/Application;",
+    let loader = env
+        .call_method(
+            application,
+            "getClassLoader",
+            "()Ljava/lang/ClassLoader;",
             &[],
         )?
         .l()?;
-    if application.is_null() {
-        return Err(ErrorKind::NotAvailable.into());
-    }
-    let global = env.new_global_ref(application)?;
-    let raw = global.as_obj().as_raw();
-    std::mem::forget(global);
-    // SAFETY: the VM and the application are this process's, and nothing is installed.
-    unsafe { ndk_context::initialize_android_context(vm.cast(), raw.cast()) };
-    *ready = true;
-    Ok(())
+    let name = env.new_string(BRIDGE)?;
+    let class = env
+        .call_method(
+            &loader,
+            "loadClass",
+            "(Ljava/lang/String;)Ljava/lang/Class;",
+            &[JValue::Object(&name)],
+        )?
+        .l()?;
+    let global = env.new_global_ref(class)?;
+    env.register_native_methods(
+        <&JClass<'_>>::from(global.as_obj()),
+        &[NativeMethod {
+            name: "onChange".into(),
+            sig: "(J)V".into(),
+            fn_ptr: on_change as extern "system" fn(JNIEnv<'_>, JClass<'_>, jlong) as *mut c_void,
+        }],
+    )?;
+    *ready = Some(global.clone());
+    Ok(global)
 }
 
 fn failure(env: &mut JNIEnv<'_>, error: jni::errors::Error) -> ConnectivityError {
     if !matches!(error, jni::errors::Error::JavaException) {
         return error.into();
     }
-    let denied = env
+    let thrown = env
         .exception_occurred()
         .ok()
-        .filter(|throwable| !throwable.is_null())
-        .map(|throwable| {
-            let _ = env.exception_clear();
-            env.is_instance_of(&throwable, "java/lang/SecurityException")
-                .unwrap_or(false)
-        })
-        .unwrap_or(false);
+        .filter(|throwable| !throwable.is_null());
     let _ = env.exception_clear();
-    if denied {
+    let is = |env: &mut JNIEnv<'_>, class: &str| {
+        thrown.as_ref().is_some_and(|throwable| {
+            let found = env.is_instance_of(throwable, class).unwrap_or(false);
+            let _ = env.exception_clear();
+            found
+        })
+    };
+    if is(env, "java/lang/SecurityException") {
         ErrorKind::PermissionDenied.into()
+    } else if is(env, "java/lang/ClassNotFoundException") {
+        ErrorKind::NotAvailable.into()
     } else {
         ErrorKind::Backend.into()
     }
 }
 
-fn query() -> Result<PlatformSnapshot, ConnectivityError> {
-    ensure_context()?;
-    let context = ndk_context::android_context();
+fn with_java<R>(
+    work: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>, &JClass<'_>) -> Result<R, jni::errors::Error>,
+) -> Result<R, ConnectivityError> {
+    let context = catch_unwind(ndk_context::android_context)
+        .map_err(|_| ConnectivityError::new(ErrorKind::NotAvailable))?;
     // SAFETY: the VM is the one ndk-context holds, alive for the process.
     let vm = unsafe { JavaVM::from_raw(context.vm().cast()) }?;
     let mut env = vm.attach_current_thread()?;
     // SAFETY: ndk-context holds a global reference to the application.
     let application = unsafe { JObject::from_raw(context.context().cast()) };
-    read(&mut env, &application).map_err(|error| failure(&mut env, error))
-}
-
-fn read(
-    env: &mut JNIEnv<'_>,
-    application: &JObject<'_>,
-) -> Result<PlatformSnapshot, jni::errors::Error> {
-    let name = env.new_string("connectivity")?;
-    let manager = env
-        .call_method(
-            application,
-            "getSystemService",
-            "(Ljava/lang/String;)Ljava/lang/Object;",
-            &[JValue::Object(&name)],
-        )?
-        .l()?;
-    if manager.is_null() {
-        return Ok(PlatformSnapshot::default());
-    }
-    let network = env
-        .call_method(&manager, "getActiveNetwork", "()Landroid/net/Network;", &[])?
-        .l()?;
-    if network.is_null() {
-        return Ok(PlatformSnapshot::default());
-    }
-    let capabilities = env
-        .call_method(
-            &manager,
-            "getNetworkCapabilities",
-            "(Landroid/net/Network;)Landroid/net/NetworkCapabilities;",
-            &[JValue::Object(&network)],
-        )?
-        .l()?;
-    if capabilities.is_null() {
-        return Ok(PlatformSnapshot::default());
-    }
-    let mut transports = Vec::new();
-    for (transport, _) in TRANSPORTS {
-        let has = env
-            .call_method(
-                &capabilities,
-                "hasTransport",
-                "(I)Z",
-                &[JValue::Int(transport)],
-            )?
-            .z()?;
-        if has {
-            transports.push(transport);
-        }
-    }
-    let unmetered = env
-        .call_method(
-            &capabilities,
-            "hasCapability",
-            "(I)Z",
-            &[JValue::Int(NET_CAPABILITY_NOT_METERED)],
-        )?
-        .z()?;
-    let types = types_from(|transport| transports.contains(&transport));
-    let interface = interface_name(env, &manager, &network)?.map(|name| InterfaceInfo {
-        name,
-        r#type: types.first().copied().unwrap_or(ConnectionType::Unknown),
-        ip_address: None,
-        subnet: None,
-        ssid: None,
+    let outcome = env.with_local_frame(64, |env| {
+        let class = bridge(env, &application)?;
+        work(env, &application, <&JClass<'_>>::from(class.as_obj()))
     });
-    Ok(PlatformSnapshot {
-        types,
-        interface,
-        is_expensive: !unmetered,
-    })
+    outcome.map_err(|error| failure(&mut env, error))
 }
 
-fn interface_name(
-    env: &mut JNIEnv<'_>,
-    manager: &JObject<'_>,
-    network: &JObject<'_>,
-) -> Result<Option<String>, jni::errors::Error> {
-    let properties = env
-        .call_method(
-            manager,
-            "getLinkProperties",
-            "(Landroid/net/Network;)Landroid/net/LinkProperties;",
-            &[JValue::Object(network)],
+fn query() -> Result<PlatformSnapshot, ConnectivityError> {
+    let fields = with_java(|env, application, class| {
+        let report = env
+            .call_static_method(
+                class,
+                "snapshot",
+                "(Landroid/content/Context;)[Ljava/lang/String;",
+                &[JValue::Object(application)],
+            )?
+            .l()?;
+        let report = JObjectArray::from(report);
+        let mut fields = Vec::new();
+        for index in 0..env.get_array_length(&report)? {
+            let field = JString::from(env.get_object_array_element(&report, index)?);
+            fields.push(String::from(env.get_string(&field)?));
+            env.delete_local_ref(field)?;
+        }
+        Ok(fields)
+    })?;
+    android_wire::snapshot(&fields).ok_or_else(|| ErrorKind::Backend.into())
+}
+
+pub(crate) fn system_get(url: &str, timeout: Duration) -> Option<u16> {
+    let millis = jint::try_from(timeout.as_millis())
+        .unwrap_or(jint::MAX)
+        .max(1);
+    let status = with_java(|env, _, class| {
+        let url = env.new_string(url)?;
+        env.call_static_method(
+            class,
+            "status",
+            "(Ljava/lang/String;I)I",
+            &[JValue::Object(&url), JValue::Int(millis)],
         )?
-        .l()?;
-    if properties.is_null() {
-        return Ok(None);
-    }
-    let name = env
-        .call_method(&properties, "getInterfaceName", "()Ljava/lang/String;", &[])?
-        .l()?;
-    if name.is_null() {
-        return Ok(None);
-    }
-    let name = JString::from(name);
-    let name: String = env.get_string(&name)?.into();
-    Ok(Some(name))
+        .i()
+    })
+    .ok()?;
+    u16::try_from(status).ok()
 }
 
 impl Backend for NativeBackend {
@@ -270,33 +206,35 @@ impl Backend for NativeBackend {
         })
     }
 
-    fn watch(&self, _sink: UnboundedSender<PlatformEvent>) -> Result<(), ConnectivityError> {
-        Err(ErrorKind::NotAvailable.into())
+    fn watch(&self, sink: UnboundedSender<PlatformEvent>) -> Result<(), ConnectivityError> {
+        let token = NEXT.fetch_add(1, Ordering::Relaxed);
+        sinks().insert(token, sink);
+        let registered = with_java(|env, application, class| {
+            let bridge = env
+                .call_static_method(
+                    class,
+                    "watch",
+                    WATCH,
+                    &[JValue::Object(application), JValue::Long(token)],
+                )?
+                .l()?;
+            env.new_global_ref(bridge)
+        });
+        match registered {
+            Ok(bridge) => {
+                let previous = lock(&self.watch).replace(Watch { token, bridge });
+                drop(previous);
+                Ok(())
+            }
+            Err(error) => {
+                sinks().remove(&token);
+                Err(error)
+            }
+        }
     }
 
-    fn stop_watching(&self) {}
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn transports_map_strongest_first_with_vpn_last() {
-        let types =
-            types_from(|t| [TRANSPORT_VPN, TRANSPORT_WIFI, TRANSPORT_CELLULAR].contains(&t));
-        assert_eq!(
-            types,
-            vec![
-                ConnectionType::Wifi,
-                ConnectionType::Cellular,
-                ConnectionType::Vpn
-            ]
-        );
-        assert!(types_from(|_| false).is_empty());
-        assert_eq!(
-            types_from(|t| t == TRANSPORT_SATELLITE),
-            vec![ConnectionType::Satellite]
-        );
+    fn stop_watching(&self) {
+        let watch = lock(&self.watch).take();
+        drop(watch);
     }
 }

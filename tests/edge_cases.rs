@@ -1,3 +1,5 @@
+#![cfg(not(target_arch = "wasm32"))]
+
 use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},
@@ -7,8 +9,8 @@ use std::{
 };
 
 use nsh_connectivity::{
-    Configuration, ConnectionType, Connectivity, ConnectivityError, ErrorKind, FakeBackend,
-    FakeProbe, InterfaceInfo, PlatformSnapshot, ProbeOutcome, Reachability,
+    BackendFuture, Configuration, ConnectionType, Connectivity, ConnectivityError, ErrorKind,
+    FakeBackend, FakeProbe, InterfaceInfo, PlatformSnapshot, Probe, ProbeOutcome, Reachability,
 };
 
 const DEBOUNCE: Duration = Duration::from_millis(500);
@@ -75,6 +77,7 @@ fn wifi(name: &str) -> InterfaceInfo {
         ip_address: None,
         subnet: None,
         ssid: None,
+        ..InterfaceInfo::default()
     }
 }
 
@@ -87,8 +90,10 @@ fn snapshot(types: &[ConnectionType]) -> PlatformSnapshot {
             ip_address: None,
             subnet: None,
             ssid: None,
+            ..InterfaceInfo::default()
         }),
         is_expensive: false,
+        ..PlatformSnapshot::default()
     }
 }
 
@@ -214,6 +219,7 @@ async fn ssid_is_none_without_location_permission() {
         types: vec![ConnectionType::Wifi],
         interface: Some(wifi("wlan0")),
         is_expensive: false,
+        ..PlatformSnapshot::default()
     }));
     let state = Connectivity::with_backend(backend)
         .fetch(None)
@@ -221,6 +227,33 @@ async fn ssid_is_none_without_location_permission() {
         .expect("silence, not an error");
     assert_eq!(state.connection_type, ConnectionType::Wifi);
     assert_eq!(state.details.expect("connected").ssid, None);
+}
+
+#[tokio::test]
+async fn fetch_knows_an_interface_beside_the_primary() {
+    let backend = FakeBackend::new();
+    let mobile = InterfaceInfo {
+        name: "rmnet0".to_owned(),
+        r#type: ConnectionType::Cellular,
+        carrier: Some("Carrier".to_owned()),
+        ..InterfaceInfo::default()
+    };
+    backend.set_snapshot(Ok(PlatformSnapshot {
+        types: vec![ConnectionType::Wifi],
+        interface: Some(wifi("wlan0")),
+        interfaces: vec![wifi("wlan0"), mobile],
+        ..PlatformSnapshot::default()
+    }));
+    let connectivity = Connectivity::with_backend(backend);
+    let state = connectivity.fetch(Some("rmnet0")).await.expect("listed");
+    assert_eq!(state.connection_type, ConnectionType::Cellular);
+    let details = state.details.expect("its details");
+    assert!(details.is_connection_expensive);
+    assert_eq!(details.carrier.as_deref(), Some("Carrier"));
+    assert_eq!(
+        code(connectivity.fetch(Some("eth9")).await),
+        "ERR_CONNECTIVITY_UNKNOWN_INTERFACE"
+    );
 }
 
 #[tokio::test]
@@ -591,4 +624,64 @@ async fn backend_error_propagates_status() {
         .expect_err("backend");
     assert_eq!(error.code(), "ERR_CONNECTIVITY_BACKEND");
     assert_eq!(error.status(), Some(hresult));
+}
+
+struct SlowProbe;
+
+impl Probe for SlowProbe {
+    fn probe(&self, _url: &str, _timeout: Duration) -> BackendFuture<'_, ProbeOutcome> {
+        Box::pin(async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            ProbeOutcome::Reachable
+        })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dropped_first_refresh_leaves_the_others_running() {
+    let connectivity = Connectivity::with_backend(FakeBackend::new()).with_probe(SlowProbe);
+    let mut first = Box::pin(connectivity.refresh());
+    let wait = Duration::from_millis(10);
+    assert!(tokio::time::timeout(wait, &mut first).await.is_err());
+    let second = connectivity.refresh();
+    tokio::pin!(second);
+    assert!(tokio::time::timeout(wait, &mut second).await.is_err());
+    drop(first);
+    let state = second.await.expect("the second caller did not cancel");
+    assert_eq!(state.is_internet_reachable, Reachability::Reachable);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_subscription_reads_the_network_again() {
+    let probe = FakeProbe::answering(ProbeOutcome::Reachable);
+    let (connectivity, backend) = faked(&probe);
+    drop(connectivity.subscribe().await.expect("first"));
+    tokio::time::sleep(DEBOUNCE * 4).await;
+    assert_eq!(backend.stopped(), 1);
+
+    backend.set_snapshot(Ok(snapshot(&[ConnectionType::Ethernet])));
+    let states = connectivity.subscribe().await.expect("second");
+    assert_eq!(states.borrow().connection_type, ConnectionType::Ethernet);
+}
+
+#[tokio::test]
+async fn state_reads_again_while_nothing_watches() {
+    let (connectivity, backend) = faked(&FakeProbe::answering(ProbeOutcome::Reachable));
+    connectivity.state().await.expect("first");
+    backend.set_snapshot(Ok(snapshot(&[ConnectionType::Cellular])));
+    let state = connectivity.state().await.expect("second");
+    assert_eq!(state.connection_type, ConnectionType::Cellular);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_listener_learns_reachability_without_a_platform_event() {
+    let probe = FakeProbe::answering(ProbeOutcome::Reachable);
+    let (connectivity, _backend) = faked(&probe);
+    let states = connectivity.subscribe().await.expect("subscribe");
+    tokio::time::sleep(DEBOUNCE * 4).await;
+    assert_eq!(
+        states.borrow().is_internet_reachable,
+        Reachability::Reachable
+    );
+    assert_eq!(probe.probes(), 1);
 }
