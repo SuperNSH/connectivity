@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.5.1] - 2026-12-30
+
+- Require NSH 0.12.0.
+
 ## [0.5.0] - 2026-12-28
 
 - Android delivers change events. The crate adds the normal permissions `ACCESS_WIFI_STATE` and `READ_BASIC_PHONE_STATE` to the app; neither prompts.
